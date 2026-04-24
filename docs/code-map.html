@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Nocturne code map</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      background: #11141a;
+      color: #dfe3ea;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      overflow: hidden;
+    }
+    #cy {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      background: #11141a;
+    }
+    .panel {
+      position: absolute;
+      background: rgba(22, 26, 34, 0.92);
+      border: 1px solid #2a3040;
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-size: 12px;
+      line-height: 1.45;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+      z-index: 10;
+    }
+    #controls {
+      top: 16px;
+      left: 16px;
+      min-width: 220px;
+    }
+    #controls h2 {
+      margin: 0 0 6px 0;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: #f5f7fa;
+      text-transform: uppercase;
+    }
+    #controls label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 3px 0;
+      cursor: pointer;
+      user-select: none;
+    }
+    #controls input[type="checkbox"] {
+      accent-color: #f08a24;
+    }
+    #controls .sep {
+      height: 1px;
+      background: #2a3040;
+      margin: 10px 0;
+    }
+    #controls .row {
+      display: flex;
+      align-items: center;
+      margin: 3px 0;
+    }
+    #controls .swatch {
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      margin-right: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+    }
+    #controls .line {
+      width: 22px;
+      height: 0;
+      margin-right: 8px;
+      border-top-width: 2px;
+      border-top-style: solid;
+    }
+    #controls button {
+      margin-top: 8px;
+      background: #2a3040;
+      color: #dfe3ea;
+      border: 1px solid #3b4254;
+      border-radius: 4px;
+      padding: 4px 10px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    #controls button:hover { background: #343c52; }
+    #info {
+      top: 16px;
+      right: 16px;
+      width: 320px;
+      max-height: 70vh;
+      overflow: auto;
+    }
+    #info h2 {
+      margin: 0 0 6px 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: #f5f7fa;
+    }
+    #info .empty {
+      color: #7b8595;
+      font-style: italic;
+    }
+    #info .meta {
+      color: #98a2b3;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11px;
+      word-break: break-all;
+    }
+    #info .kind {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 3px;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-left: 6px;
+    }
+    .kind-package { background: #3a1f5c; color: #e0d0ff; }
+    .kind-module { background: #3d424c; color: #e2e6ee; }
+    .kind-class { background: #1f3a6b; color: #cfe0ff; }
+    .kind-function { background: #1f4a2f; color: #d1f0d9; }
+    .kind-method { background: #1d4a4a; color: #d1eeee; }
+    #hint {
+      bottom: 16px;
+      left: 16px;
+      color: #98a2b3;
+      font-size: 11px;
+      max-width: 360px;
+    }
+    #status {
+      bottom: 16px;
+      right: 16px;
+      color: #7b8595;
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+  </style>
+</head>
+<body>
+  <div id="cy"></div>
+
+  <div id="controls" class="panel">
+    <h2>Edges</h2>
+    <label><input type="checkbox" id="tog-contains" checked /> contains (tree)</label>
+    <label><input type="checkbox" id="tog-dag" checked /> dag (LangGraph)</label>
+    <label><input type="checkbox" id="tog-calls" /> calls</label>
+    <label><input type="checkbox" id="tog-imports" /> imports</label>
+    <button id="relayout">Re-layout</button>
+    <button id="fit">Fit view</button>
+    <div class="sep"></div>
+    <h2>Nodes</h2>
+    <div class="row"><span class="swatch" style="background:#6a3fa8"></span>package</div>
+    <div class="row"><span class="swatch" style="background:#5a6475"></span>module</div>
+    <div class="row"><span class="swatch" style="background:#3d77d6"></span>class</div>
+    <div class="row"><span class="swatch" style="background:#3fa85c"></span>function</div>
+    <div class="row"><span class="swatch" style="background:#2fa8a8"></span>method</div>
+    <div class="sep"></div>
+    <div class="row"><span class="line" style="border-top-color:#4a5a8a"></span>contains</div>
+    <div class="row"><span class="line" style="border-top-color:#f08a24"></span>dag</div>
+    <div class="row"><span class="line" style="border-top-style:dashed;border-top-color:#8a94a5"></span>calls</div>
+    <div class="row"><span class="line" style="border-top-color:#4a5060"></span>imports</div>
+  </div>
+
+  <div id="info" class="panel">
+    <h2>Selection</h2>
+    <div id="info-body"><p class="empty">Click a node to see details.</p></div>
+  </div>
+
+  <div id="hint" class="panel">
+    Scroll to zoom, drag background to pan. Tree is rooted on packages (left) and grows right: package → module → class → method.
+  </div>
+
+  <div id="status" class="panel">layout: loading...</div>
+
+  <script src="https://unpkg.com/cytoscape@3.28.1/dist/cytoscape.min.js"></script>
+  <script src="https://unpkg.com/dagre@0.8.5/dist/dagre.min.js"></script>
+  <script src="https://unpkg.com/cytoscape-dagre@2.5.0/cytoscape-dagre.js"></script>
+  <script>
+    (function () {
+      "use strict";
+
+      var status = document.getElementById("status");
+      function setStatus(msg) { status.textContent = msg; }
+
+      var dagreAvailable = false;
+      try {
+        if (typeof cytoscapeDagre === "function" && typeof dagre !== "undefined") {
+          cytoscape.use(cytoscapeDagre);
+          dagreAvailable = true;
+        }
+      } catch (e) {
+        console.warn("cytoscape-dagre registration failed", e);
+      }
+
+      function shortLabel(d) {
+        if (!d || !d.label) return "";
+        return String(d.label);
+      }
+
+      function renderInfo(node) {
+        var body = document.getElementById("info-body");
+        if (!node) {
+          body.innerHTML = '<p class="empty">Click a node to see details.</p>';
+          return;
+        }
+        var d = node.data();
+        var kindClass = "kind kind-" + (d.kind || "module");
+        var html = "";
+        html += '<div><strong>' + (d.label || d.id) + '</strong>';
+        html += '<span class="' + kindClass + '">' + (d.kind || "") + "</span></div>";
+        html += '<div class="meta">' + d.id + "</div>";
+        if (d.module && d.module !== d.id) {
+          html += '<div class="meta">module: ' + d.module + "</div>";
+        }
+        if (d.parent) {
+          html += '<div class="meta">parent: ' + d.parent + "</div>";
+        }
+        html += '<p style="margin-top:8px">' + (d.description || "<em>No description.</em>") + "</p>";
+        body.innerHTML = html;
+      }
+
+      function stripCompoundParents(elements) {
+        // Cytoscape's compound-node `parent` would otherwise nest everything
+        // visually, which fights the dagre tree. We carry the structural
+        // relationship purely through `contains` edges instead. Keep the
+        // parent id on data for inspection but detach it from the layout.
+        var nodes = elements.nodes.map(function (n) {
+          var copy = { data: {} };
+          for (var k in n.data) copy.data[k] = n.data[k];
+          copy.data.parentPath = copy.data.parent || null;
+          delete copy.data.parent;
+          return copy;
+        });
+        return { nodes: nodes, edges: elements.edges };
+      }
+
+      function buildDagreOptions() {
+        return {
+          name: "dagre",
+          rankDir: "LR",
+          nodeSep: 25,
+          rankSep: 80,
+          edgeSep: 15,
+          ranker: "tight-tree",
+          animate: false,
+          fit: true,
+          padding: 40
+        };
+      }
+
+      function computeTreePositions(elements) {
+        // Use the dagre library directly on a plain graph — no throwaway
+        // cytoscape instance (which needs real DOM sizing to compute the
+        // bounding box Cytoscape's layout engine reads as .h/.w).
+        var treeEdges = elements.edges.filter(function (e) {
+          return e.data && e.data.kind === "contains";
+        });
+        if (typeof dagre !== "undefined" && dagre && dagre.graphlib) {
+          var g = new dagre.graphlib.Graph();
+          g.setGraph({ rankdir: "LR", nodesep: 25, ranksep: 80, edgesep: 15, ranker: "tight-tree", marginx: 40, marginy: 40 });
+          g.setDefaultEdgeLabel(function () { return {}; });
+          var sizeByKind = { package: [180, 48], module: [160, 36], class: [150, 34], function: [150, 34], method: [150, 30] };
+          elements.nodes.forEach(function (n) {
+            var size = sizeByKind[n.data.kind] || [150, 30];
+            g.setNode(n.data.id, { width: size[0], height: size[1] });
+          });
+          treeEdges.forEach(function (e) {
+            g.setEdge(e.data.source, e.data.target);
+          });
+          dagre.layout(g);
+          var positions = {};
+          g.nodes().forEach(function (id) {
+            var node = g.node(id);
+            if (node && typeof node.x === "number" && typeof node.y === "number") {
+              positions[id] = { x: node.x, y: node.y };
+            }
+          });
+          return { positions: positions, layoutName: "dagre" };
+        }
+        // Fallback: simple BFS by rank from package roots, left-to-right.
+        var childrenByParent = {};
+        treeEdges.forEach(function (e) {
+          (childrenByParent[e.data.source] = childrenByParent[e.data.source] || []).push(e.data.target);
+        });
+        var incoming = {};
+        treeEdges.forEach(function (e) {
+          incoming[e.data.target] = (incoming[e.data.target] || 0) + 1;
+        });
+        var roots = elements.nodes.filter(function (n) { return !incoming[n.data.id]; });
+        var bfsPositions = {};
+        var rankY = {};
+        var nextSlotAtRank = {};
+        function place(id, rank) {
+          if (bfsPositions[id]) return;
+          var slot = nextSlotAtRank[rank] || 0;
+          bfsPositions[id] = { x: rank * 260, y: slot * 48 };
+          nextSlotAtRank[rank] = slot + 1;
+          (childrenByParent[id] || []).forEach(function (child) { place(child, rank + 1); });
+        }
+        roots.forEach(function (r) { place(r.data.id, 0); });
+        // Any orphans
+        elements.nodes.forEach(function (n) { if (!bfsPositions[n.data.id]) place(n.data.id, 0); });
+        return { positions: bfsPositions, layoutName: "bfs-fallback" };
+      }
+
+      fetch("./code-map.cytoscape.json")
+        .then(function (resp) {
+          if (!resp.ok) throw new Error("Failed to load code-map.cytoscape.json: " + resp.status);
+          return resp.json();
+        })
+        .then(function (payload) {
+          var elements = stripCompoundParents(payload.elements);
+
+          var tree;
+          try {
+            tree = computeTreePositions(elements);
+          } catch (err) {
+            console.error("dagre layout failed, falling back to breadthfirst", err);
+            dagreAvailable = false;
+            tree = computeTreePositions(elements);
+          }
+          var positions = tree.positions;
+          setStatus("layout: " + tree.layoutName + (dagreAvailable ? "" : " (fallback)"));
+
+          var positionedNodes = elements.nodes.map(function (n) {
+            var pos = positions[n.data.id] || { x: 0, y: 0 };
+            return { data: n.data, position: { x: pos.x, y: pos.y } };
+          });
+
+          var cy = cytoscape({
+            container: document.getElementById("cy"),
+            elements: { nodes: positionedNodes, edges: elements.edges },
+            wheelSensitivity: 0.3,
+            style: [
+              {
+                selector: "node",
+                style: {
+                  "label": "data(label)",
+                  "color": "#dfe3ea",
+                  "font-size": 10,
+                  "text-valign": "center",
+                  "text-halign": "center",
+                  "text-outline-color": "#11141a",
+                  "text-outline-width": 1.5,
+                  "background-color": "#5a6475",
+                  "border-width": 1,
+                  "border-color": "rgba(255,255,255,0.15)",
+                  "width": 26,
+                  "height": 26
+                }
+              },
+              { selector: 'node[kind = "package"]', style: {
+                  "background-color": "#6a3fa8",
+                  "shape": "round-rectangle",
+                  "width": 70,
+                  "height": 34,
+                  "font-size": 13,
+                  "font-weight": 700,
+                  "border-color": "#8c5fd0",
+                  "border-width": 2
+              }},
+              { selector: 'node[kind = "module"]', style: {
+                  "background-color": "#5a6475",
+                  "shape": "round-rectangle",
+                  "width": 52,
+                  "height": 26,
+                  "font-size": 11,
+                  "border-color": "#6b7588"
+              }},
+              { selector: 'node[kind = "class"]', style: {
+                  "background-color": "#3d77d6",
+                  "shape": "round-rectangle",
+                  "width": 46,
+                  "height": 24,
+                  "font-size": 10
+              }},
+              { selector: 'node[kind = "function"]', style: {
+                  "background-color": "#3fa85c",
+                  "shape": "ellipse",
+                  "width": 22,
+                  "height": 22
+              }},
+              { selector: 'node[kind = "method"]', style: {
+                  "background-color": "#2fa8a8",
+                  "shape": "ellipse",
+                  "width": 20,
+                  "height": 20,
+                  "font-size": 9
+              }},
+              { selector: "node:selected", style: { "border-color": "#f7d07a", "border-width": 3 }},
+
+              {
+                selector: "edge",
+                style: {
+                  "width": 1,
+                  "curve-style": "bezier",
+                  "target-arrow-shape": "triangle",
+                  "target-arrow-color": "#4a5060",
+                  "line-color": "#4a5060",
+                  "arrow-scale": 0.7,
+                  "opacity": 0.75,
+                  "z-index": 1
+                }
+              },
+              { selector: 'edge[kind = "contains"]', style: {
+                  "line-color": "#4a5a8a",
+                  "target-arrow-color": "#4a5a8a",
+                  "target-arrow-shape": "none",
+                  "width": 1.2,
+                  "opacity": 0.7,
+                  "curve-style": "taxi",
+                  "taxi-direction": "rightward",
+                  "taxi-turn": 20,
+                  "z-index": 5
+              }},
+              { selector: 'edge[kind = "calls"]', style: {
+                  "line-color": "#8a94a5",
+                  "line-style": "dashed",
+                  "target-arrow-color": "#8a94a5",
+                  "width": 1,
+                  "opacity": 0.45,
+                  "curve-style": "bezier",
+                  "z-index": 2
+              }},
+              { selector: 'edge[kind = "imports"]', style: {
+                  "line-color": "#4a5060",
+                  "target-arrow-color": "#4a5060",
+                  "width": 1,
+                  "opacity": 0.45,
+                  "curve-style": "haystack",
+                  "z-index": 1
+              }},
+              { selector: 'edge[kind = "dag"]', style: {
+                  "line-color": "#f08a24",
+                  "target-arrow-color": "#f08a24",
+                  "width": 3,
+                  "label": "data(label)",
+                  "font-size": 10,
+                  "color": "#f5cda0",
+                  "text-background-color": "#11141a",
+                  "text-background-opacity": 0.8,
+                  "text-background-padding": 2,
+                  "opacity": 1,
+                  "curve-style": "bezier",
+                  "z-index": 10
+              }},
+              { selector: "edge:selected", style: { "width": 3, "line-color": "#f7d07a", "target-arrow-color": "#f7d07a" }}
+            ],
+            layout: { name: "preset", fit: true, padding: 40 }
+          });
+
+          // Edge visibility toggles
+          function applyToggles() {
+            var kinds = {
+              contains: document.getElementById("tog-contains").checked,
+              dag: document.getElementById("tog-dag").checked,
+              calls: document.getElementById("tog-calls").checked,
+              imports: document.getElementById("tog-imports").checked
+            };
+            Object.keys(kinds).forEach(function (k) {
+              var sel = 'edge[kind = "' + k + '"]';
+              if (kinds[k]) cy.$(sel).style("display", "element");
+              else cy.$(sel).style("display", "none");
+            });
+          }
+          ["contains", "dag", "calls", "imports"].forEach(function (k) {
+            document.getElementById("tog-" + k).addEventListener("change", applyToggles);
+          });
+          applyToggles();
+
+          document.getElementById("fit").addEventListener("click", function () {
+            cy.fit(cy.nodes(), 40);
+          });
+          document.getElementById("relayout").addEventListener("click", function () {
+            try {
+              var tree2 = computeTreePositions({ nodes: elements.nodes, edges: elements.edges });
+              cy.nodes().forEach(function (n) {
+                var p = tree2.positions[n.id()];
+                if (p) n.position({ x: p.x, y: p.y });
+              });
+              cy.fit(cy.nodes(), 40);
+              setStatus("layout: " + tree2.layoutName + (dagreAvailable ? "" : " (fallback)"));
+            } catch (err) {
+              console.error(err);
+              setStatus("layout: error — " + err.message);
+            }
+          });
+
+          cy.on("tap", "node", function (evt) { renderInfo(evt.target); });
+          cy.on("tap", function (evt) { if (evt.target === cy) renderInfo(null); });
+        })
+        .catch(function (err) {
+          var body = document.getElementById("info-body");
+          body.innerHTML = '<p style="color:#f08a24">Failed to load data: ' + err.message + "</p>";
+          setStatus("layout: error");
+          console.error(err);
+        });
+    }());
+  </script>
+</body>
+</html>
