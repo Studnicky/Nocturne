@@ -6,6 +6,7 @@ from pydantic import Field
 from app.core.config import settings
 from app.core.runtime_overrides import AgentOverride, RuntimeOverrideStore, RuntimeOverrides
 from app.domain.strict_model import StrictModel
+from app.services import orchestrator_cache
 
 
 router = APIRouter()
@@ -54,10 +55,14 @@ async def update_settings(payload: SettingsUpdate) -> EffectiveSettings:
             agents=payload.agents,
         )
     )
+    # Adapters are bound at orchestrator construction — bust the cache so the
+    # next request rebuilds with fresh provider/model/key values.
+    orchestrator_cache.invalidate()
     return _effective()
 
 
 @router.delete("", response_model=EffectiveSettings)
 async def reset_settings() -> EffectiveSettings:
     RuntimeOverrideStore.reset()
+    orchestrator_cache.invalidate()
     return _effective()

@@ -79,6 +79,11 @@ class NocturneOrchestrator:
             self.config,
             activity_qualifier=activity_qualifier,
         )
+        # Compile once at construction — LangGraph node wiring and scout
+        # subgraph compilation are expensive to redo on every request. The
+        # orchestrator_cache module owns the orchestrator lifecycle and
+        # invalidates on /settings changes.
+        self.graph = self.build_graph()
 
     def intake_node(self, state: AgentState) -> AgentState:
         last_user_message = _latest_user_message(state["messages"])

@@ -23,13 +23,19 @@ from app.domain.model_pricing import resolve_pricing
 from app.domain.user_message_request import UserMessageRequest
 from app.observability.activity_log import ActivityLog, log_activity
 from app.observability.request_context import RequestContext
+from app.services import orchestrator_cache
 from app.services.orchestrator import NocturneOrchestrator
 
 router = APIRouter()
 
 
 def get_orchestrator() -> NocturneOrchestrator:
-    return NocturneOrchestrator(settings.config_path)
+    """FastAPI dependency — returns the cached orchestrator singleton.
+
+    The compiled LangGraph is reused across requests; cache invalidation is
+    driven by runtime-override changes via :mod:`app.services.orchestrator_cache`.
+    """
+    return orchestrator_cache.get()
 
 
 @router.post("", response_model=ConversationCreated)
@@ -65,7 +71,7 @@ async def send_message(
 
     request_id = RequestContext.current_request_id() or RequestContext.new_request_id()
     activity_log = ActivityLog(conversation_id=conversation_id, request_id=request_id)
-    graph = orchestrator.build_graph()
+    graph = orchestrator.graph
     with activity_log.bind(), log_activity(
         activity_type="conversation.turn",
         agent="system",
