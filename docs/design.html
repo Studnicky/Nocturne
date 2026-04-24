@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Design — Nocturne</title>
+  <meta name="description" content="Design-only sections A–D: streaming architecture, conversation quality scoring, scaling to many agents, cost attribution & billing.">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar"><div class="sidebar-inner" id="sidebar-placeholder"></div></aside>
+
+    <main class="main">
+      <div class="intro">
+        <h2>Design (A–D)</h2>
+        <p>The code-test prompt asks for written answers on four design topics: streaming, conversation quality, multi-agent scaling, and cost attribution. These are the starting points for the follow-up interview — what's below is the same content as <code>DESIGN.md</code> in the repo, rendered for reading.</p>
+      </div>
+
+      <section id="streaming">
+        <h2>A · Streaming architecture</h2>
+        <p>Streaming is out of scope for this implementation and, candidly, a low-priority question for the product I care about — a city-visit planner returns a structured <code>ProposalSet</code> on conversation close, not a paragraph the user reads token-by-token. The value of SSE here would be perceived latency on the intake turn, which already lands in ~2.7s. Below is the design we would adopt if UX feedback later said token streaming was needed.</p>
+        <p>Server-Sent Events is the right transport. The interaction is one-way — the LLM generates, the client renders — and SSE folds neatly into FastAPI's <code>StreamingResponse</code> with a browser <code>EventSource</code> on the other end. WebSockets add a bidirectional framing channel we do not need and lose the automatic reconnect semantics browsers give SSE for free. An <code>event: token</code> / <code>event: sentence</code> / <code>event: done</code> vocabulary on a single stream is enough.</p>
+        <p>Two consumers want different chunk sizes off the same upstream token queue, so the producer becomes a fan-out. The UI wants token-level chunks to feel live; a TTS sink wants sentence-boundary chunks so prosody does not stutter mid-word. The cleanest shape is a single in-process async queue that every LLM token is pushed onto, with two downstream coroutines reading it — one emits raw tokens as SSE events, the other accumulates into a sentence buffer (flush on <code>.</code>/<code>!</code>/<code>?</code>/newline, or on a time budget to avoid a hung sentence). Each emitted event carries a monotonic <code>seq</code> tagged at emission time, plus a <code>kind</code> discriminator so the client can multiplex.</p>
+        <p>Ordering is the quiet landmine. A single TCP connection preserves FIFO, so in the happy path sequence IDs are redundant. But the moment a CDN, a proxy, or HTTP/2 multiplexing sits between the app and the client, "single connection" stops being a guarantee — and on reconnect, replay has to be ordered against what was already delivered. So we tag every event with <code>seq</code>, the client keeps a small reorder buffer keyed by <code>seq</code>, and the server keeps a bounded ring buffer of the last N events per connection. On reconnect the client sends <code>Last-Event-ID: &lt;seq&gt;</code> and the server replays from there forward; if <code>seq</code> has fallen off the ring, we emit an <code>event: resync</code> telling the client to refetch state via REST.</p>
+        <p>Backpressure matters because a slow consumer must not stall the LLM. The upstream token producer never blocks on the downstream queue; the per-connection queue is bounded, and on overflow we drop-oldest and emit a single <code>event: gap</code> marker so the client knows tokens were dropped. The LLM keeps streaming into the ND-JSON audit log regardless — observability is never dropped, only the presentation stream is. Considered and deferred: WebSockets for bidirectional control (not needed until users can interrupt mid-generation), gzip compression over SSE (works, but buffers at proxies and interacts badly with per-event flushing), gRPC streaming (heavier client SDK story).</p>
+      </section>
+
+      <section id="quality">
+        <h2>B · Conversation quality scoring</h2>
+        <p>Three criteria, chosen to be cheap to compute and hard to game. First, <strong>goal completion</strong>: did the specialist return a <code>ProposalSet</code> that survived all hard SPARQL gates (city, date, age, budget, family-friendly, accessibility, alcohol)? This is a boolean read off the existing trip state — no judge needed. Second, <strong>intake efficiency</strong>: turns-to-handoff. Fewer is better, but the floor is 1 — demanding zero-turn handoff would punish the agent for asking the clarifying questions the PDF explicitly requires. A simple rubric buckets 1–2 as good, 3–5 as acceptable, 6+ as a regression worth investigating. Third, <strong>grounding fidelity</strong>: for each activity in the proposal, do its <code>source_document_ids</code> link to sources whose <code>raw_text</code> actually mentions the activity? This is the fragile one because qualification is paraphrase-heavy.</p>
+        <p>The first two criteria are structural and deterministic, so we score them with rules in-process on conversation close. The third needs a cheaper LLM judge: a substring-first check (does any source contain the canonical title, the venue, or a normalized slug?) passes the easy cases for free, and only paraphrase-gray cases escalate to a small judge model with the source snippet plus the proposed activity fields. A single judge call per flagged activity, batched, keeps the bill sane. We never score grounding with the same model that qualified the activity — that is self-grading.</p>
+        <p>Evals run out of the request path. On conversation close we enqueue a background scoring job — <code>BackgroundTasks</code> at this scope, Redis + RQ if this grows into production — so the user's latency is not coupled to the judge's. At scale you do not evaluate every conversation: you sample, stratified by the worker path that fired (DDG-only vs. native-web-search), the user cohort, and the rule-based bucket so you catch regressions that only hit one slice. Eval results are written back as triples into the same Oxigraph under a <code>:QualityScore</code> node with a <code>:scoredAt</code> timestamp; the same SPARQL index that answers <code>/conversations/{id}/usage</code> can answer <em>what's our grounding-fidelity rate this week</em>.</p>
+        <p>Considered and deferred: Ragas and the LLMOps SaaS vendors (fine tools, but cost per-call and the privacy posture of shipping transcripts out of our tenancy is not worth it at this scope); human-in-the-loop annotation pipelines (valuable for ground truth but operationally heavy — comes after we have enough traffic to sample meaningfully); LLM-as-judge for goal completion (wasteful when a SPARQL gate answers it deterministically).</p>
+      </section>
+
+      <section id="scaling">
+        <h2>C · Scaling to many agents</h2>
+        <p>The flat <code>agents_config.yaml</code> shape works at two public agents plus five scouts, but it does not survive twenty. The evolution is from <em>flat config</em> to <em>registry</em>: each agent and each worker gets its own YAML with a semantic label set (<code>"event_discovery"</code>, <code>"venue_lookup"</code>, <code>"itinerary_ranking"</code>, <code>"dietary_filter"</code>, …), and an index manifest stitches them together. A schema version on every entry plus a migration manifest lets us break the registry load on unknown major versions rather than papering over drift; minor versions are additive and the loader ignores fields it does not know.</p>
+        <p>Routing becomes the hard problem. A hand-written <code>route_after_intake</code> conditional works when there are two downstream branches; it does not work when there are fifteen agents that each could plausibly handle a turn. The two endpoints of the design space are (a) a supervisor LLM that reads the state and picks one next node with a rationale — one extra LLM call per turn, clean audit trail, cheap at low fan-out; and (b) embedding-similarity over the label set to pick top-K candidate agents, then fan out to all of them and rank the results at fan-in — N extra LLM calls, but resilient to a bad classification because multiple candidates compete. In practice we would use both: embedding prefilter to K=3, supervisor LLM picks final one (or fans out if confidence on any single candidate is below threshold).</p>
+        <p>What actually breaks at 20 agents is not routing, it is the substrate. In-memory state across a single process becomes a single point of failure and stops horizontal-scaling; the graph has to be compiled once per worker process and checkpointed to a shared store (LangGraph supports this with Postgres or Redis checkpointers). PROV-O ND-JSON as flat files outgrows a filesystem — logs need to stream to object storage with a search index (Elasticsearch or a columnar store with a JSON path index). Config-as-code with static YAML means a restart per change; we need config-as-data with hot reload and an audit trail on who changed what. The worker fan-out pattern itself stays the same — <code>Send</code> scales fine — but the pool of adapters cannot be re-instantiated per turn; they need to live in a shared pool.</p>
+        <p>Considered and deferred: Model Context Protocol as the tool contract layer (worth adopting when we expose tools to third-party agents — clean standard, decouples us from LangChain's tool shape); CrewAI and AutoGen as alternate orchestrators (both fine, both hide the graph; we chose LangGraph specifically because the explicit DAG is what lets tests assert against node execution rather than against model outputs); a separate gateway service for agent routing (premature — the supervisor node in the same graph is simpler until we have multi-tenant isolation concerns).</p>
+      </section>
+
+      <section id="cost">
+        <h2>D · Cost attribution &amp; billing</h2>
+        <p>The foundation is a <code>ModelPricingRegistry</code> keyed by <code>(provider, model)</code> returning <code>{input_per_million, output_per_million, cached_input_per_million}</code>. Today <code>record_agent_usage</code> already captures tokens from provider response metadata when available — Anthropic's <code>usage.input_tokens</code>/<code>output_tokens</code>, Google's <code>usage_metadata</code>, OpenAI's <code>usage</code> — and falls back to tokenizer estimation (currently word-count; <code>tiktoken</code> for OpenAI and an Anthropic tokenizer for Claude are the obvious upgrade). Per-turn cost is then a straightforward <code>sum(tokens[agent][direction] * pricing[model][direction])</code> on conversation close.</p>
+        <p>Per-conversation cost is already almost free at the store layer. The graph stores <code>:hasUsage</code> edges from <code>:Conversation</code> to <code>:AgentUsage</code> nodes with <code>:inputTokens</code> / <code>:outputTokens</code> / <code>:agent</code> / <code>:model</code>; cost-per-conversation is a <code>GROUP BY ?conversation</code> SPARQL query with the pricing registry materialized as triples or joined in the application layer. We would expose this as <code>GET /conversations/{id}/cost</code> (single conversation) and <code>GET /billing/tenants/{tenant_id}/usage?from=&amp;to=</code> (B2B aggregation), and ship the same data as a Prometheus time-series on <code>/metrics</code> so Grafana can graph cost-per-day, cost-per-agent, and cost-per-model without a separate pipeline.</p>
+        <p>Three subtleties bite you if you ignore them. First, <strong>price drift</strong>: prices change. Snapshot the pricing row used at the time of the call onto the <code>AgentUsage</code> node itself — do not retroactively re-price old conversations against today's table, or you will get support tickets about bills that changed under customers. Second, <strong>hidden tokens</strong>: Anthropic's extended thinking and system prompts are billable but surface in separate fields on the response; OpenAI's structured-output schema tokens are counted but not always itemized. Each of these gets its own column on <code>AgentUsage</code> so the billing aggregation can present them as a line item rather than silently folding them into <code>input_tokens</code>. Third, <strong>cached-input pricing</strong>: Anthropic and Gemini both expose cache-hit counts with distinct (lower) price-per-million; the registry has to carry all three rates and the usage record has to split token counts across them. Without this, a heavy-cache workload gets overbilled by 3–10x.</p>
+        <p>Considered and deferred: TimescaleDB / a dedicated time-series store (Prometheus is enough until cardinality explodes — per-user dashboards would push us over); streaming-output partial-billing (stripe-style incremental billing rather than per-conversation totals — only interesting for very long-running conversations); automated anomaly detection on cost per conversation (nice-to-have, but rule-based thresholds get you 80% of the value for 5% of the work).</p>
+      </section>
+
+      <footer>
+        <p>See also: <a href="architecture.html">Architecture</a> · <a href="roadmap.html">Roadmap</a> · <a href="code-map.html">Code map</a> · <a href="https://github.com/Studnicky/Nocturne">GitHub</a></p>
+      </footer>
+    </main>
+  </div>
+
+  <script src="assets/sidebar.js"></script>
+  <script>
+    initSidebar([
+      { href: '#streaming', label: 'A · Streaming' },
+      { href: '#quality',   label: 'B · Quality scoring' },
+      { href: '#scaling',   label: 'C · Scaling to many agents' },
+      { href: '#cost',      label: 'D · Cost attribution' }
+    ], 'design.html');
+  </script>
+</body>
+</html>

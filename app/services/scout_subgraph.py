@@ -76,7 +76,7 @@ class ScoutGraph:
     """Wraps a compiled subgraph + the node implementations.
 
     Each method is intentionally small and does one thing — the subgraph edges
-    make the flow visible rather than burying it inside a 60-line run_worker().
+    make the retrieval flow visible rather than burying it inside one long method.
     """
 
     def __init__(self, service: "SpecialistService") -> None:
