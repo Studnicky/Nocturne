@@ -14,7 +14,6 @@ class Settings(BaseSettings):
     # Provider Settings
     default_provider: str = "openai"
     model_name: str = "gpt-4o"
-    ollama_base_url: str = "http://localhost:11434"
 
     # Paths
     config_path: str = "config/agents_config.yaml"

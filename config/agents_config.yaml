@@ -5,24 +5,28 @@ preference_schema:
     - dayparts
     - interests
     - budget
+    - age
+    - party_type
   question_map:
     city_or_area: "Which city or area should I focus on?"
     visit_window: "What part of your trip should I plan for?"
     dayparts: "What times of day do you want ideas for?"
     interests: "What kinds of things do you want to do?"
     budget: "What budget range should I target per person? Please give me a numeric range and currency."
+    age: "What is the traveller's age? (needed to filter age-restricted venues)"
+    party_type: "Who are you travelling with? (solo, couple, family with kids, group of friends, etc.)"
 
 runtime:
   agent_max_attempts: 2
   tool_max_attempts: 2
   tool_timeout_seconds: 10
 
-# Defaults: Ollama (no API key required; runs locally via `docker compose up` or a
-# local ollama daemon). Override at runtime via PUT /settings to switch a specific
-# agent to openai / anthropic without editing this file:
+# Defaults: Anthropic claude-haiku-4-5 for both agents. Requires ANTHROPIC_API_KEY.
+# Override at runtime via PUT /settings to switch a specific agent to openai /
+# gemini without editing this file:
 #   PUT /settings { "agents": { "concierge_intake": { "provider": "openai", "model": "gpt-4o-mini" } }, "openai_api_key": "sk-..." }
-#   PUT /settings { "agents": { "proposal_specialist": { "provider": "anthropic", "model": "claude-sonnet-4-6" } }, "anthropic_api_key": "sk-ant-..." }
-# Supported provider values: "ollama" | "openai" | "anthropic".
+#   PUT /settings { "agents": { "proposal_specialist": { "provider": "gemini", "model": "gemini-2.5-flash-lite" } }, "google_api_key": "..." }
+# Supported provider values: "openai" | "anthropic" | "gemini" | "google".
 # Provider/model selection is benchmarked — see scripts/benchmark_providers.py.
 #
 # Default: claude-haiku-4-5 for both agents.
@@ -34,10 +38,6 @@ runtime:
 #     you want Google billing instead of Anthropic. Free tier is 20 req/day/model.
 #   claude-sonnet-4-6: 4.2s/7.0s — no quality win for these structured tasks.
 #   claude-opus-4-7: 4.7s/5.1s — same; reserve for reasoning-heavy work.
-#
-# To run zero-key locally with ollama:
-#   PUT /settings { "agents": { "concierge_intake": {"provider":"ollama","model":"llama3.2:3b"},
-#                               "proposal_specialist": {"provider":"ollama","model":"mistral:latest"} } }
 agents:
   concierge_intake:
     name: "Nocturne Concierge Intake"
@@ -70,6 +70,11 @@ agents:
 #   - ddg        : DuckDuckGo scrape via `ddgs` package (keyless; default).
 #   - anthropic  : Claude's server-side `web_search` tool (requires ANTHROPIC_API_KEY).
 #   - gemini     : Gemini Google Search grounding (requires GOOGLE_API_KEY).
+#
+# `source_sites` semantics:
+#   - DDG backend   : the first site (if any) is added as a `site:` filter.
+#   - anthropic/gemini : ignored. Native web-tool backends interpret `site:` as
+#                     a literal phrase, which degrades results. Leave as `[]`.
 workers:
   event_scout:
     category: "event"

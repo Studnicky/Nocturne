@@ -14,7 +14,6 @@ class RuntimeOverrides(StrictModel):
     openai_api_key: str | None = None
     anthropic_api_key: str | None = None
     google_api_key: str | None = None
-    ollama_base_url: str | None = None
     agents: dict[str, AgentOverride] = Field(default_factory=dict)
 
 
@@ -36,8 +35,6 @@ class RuntimeOverrideStore:
             merged.anthropic_api_key = update.anthropic_api_key
         if update.google_api_key is not None:
             merged.google_api_key = update.google_api_key
-        if update.ollama_base_url is not None:
-            merged.ollama_base_url = update.ollama_base_url
         for agent_name, override in update.agents.items():
             current = merged.agents.get(agent_name, AgentOverride())
             merged.agents[agent_name] = AgentOverride(

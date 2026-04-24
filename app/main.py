@@ -27,18 +27,15 @@ app.add_middleware(RequestIdMiddleware)
 db.load_initial_data(settings.ttl_path)
 
 if (
-    settings.default_provider != "ollama"
-    and not settings.anthropic_api_key
+    not settings.anthropic_api_key
     and not settings.openai_api_key
     and not settings.google_api_key
 ):
     logger.warning(
-        "[nocturne] WARNING: default_provider=%s but ANTHROPIC_API_KEY is not set.\n"
-        "  → Set a key in .env, OR switch provider at runtime:\n"
+        "[nocturne] WARNING: no provider API key set (ANTHROPIC_API_KEY / "
+        "OPENAI_API_KEY / GOOGLE_API_KEY). Set one in .env, or inject at runtime:\n"
         "    curl -X PUT http://localhost:8000/settings -H 'Content-Type: application/json' \\\n"
-        "      -d '{\"agents\":{\"concierge_intake\":{\"provider\":\"ollama\",\"model\":\"llama3.2:3b\"},\n"
-        "                      \"proposal_specialist\":{\"provider\":\"ollama\",\"model\":\"mistral:latest\"}}}'",
-        settings.default_provider,
+        "      -d '{\"anthropic_api_key\":\"sk-ant-...\"}'"
     )
 
 app.include_router(conversations_router, prefix="/conversations", tags=["Conversations"])

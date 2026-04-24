@@ -14,7 +14,6 @@ router = APIRouter()
 class EffectiveSettings(StrictModel):
     default_provider: str
     model_name: str
-    ollama_base_url: str
     openai_api_key_present: bool
     anthropic_api_key_present: bool
     google_api_key_present: bool
@@ -25,7 +24,6 @@ class SettingsUpdate(StrictModel):
     openai_api_key: str | None = None
     anthropic_api_key: str | None = None
     google_api_key: str | None = None
-    ollama_base_url: str | None = None
     agents: dict[str, AgentOverride] = Field(default_factory=dict)
 
 
@@ -34,7 +32,6 @@ def _effective() -> EffectiveSettings:
     return EffectiveSettings(
         default_provider=settings.default_provider,
         model_name=settings.model_name,
-        ollama_base_url=overrides.ollama_base_url or settings.ollama_base_url,
         openai_api_key_present=bool(overrides.openai_api_key or settings.openai_api_key),
         anthropic_api_key_present=bool(overrides.anthropic_api_key or settings.anthropic_api_key),
         google_api_key_present=bool(overrides.google_api_key or settings.google_api_key),
@@ -54,7 +51,6 @@ async def update_settings(payload: SettingsUpdate) -> EffectiveSettings:
             openai_api_key=payload.openai_api_key,
             anthropic_api_key=payload.anthropic_api_key,
             google_api_key=payload.google_api_key,
-            ollama_base_url=payload.ollama_base_url,
             agents=payload.agents,
         )
     )
