@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -25,20 +26,10 @@ def log_activity(
 ) -> Iterator["ActivityRecorder"]:
     log = ActivityLog.current()
     if log is None:
-        yield _null_recorder()
+        yield ActivityRecorder.null()
         return
     with log.activity(activity_type=activity_type, agent=agent, component=component) as recorder:
         yield recorder
-
-
-def _null_recorder() -> "ActivityRecorder":
-    return ActivityRecorder(
-        activity_id="",
-        activity_type="",
-        agent="",
-        component="",
-        started_at=_utc_now_iso(),
-    )
 
 
 PROV_CONTEXT = {
@@ -55,19 +46,50 @@ class ActivityRecorder:
     agent: str
     component: str
     started_at: str
+    started_at_monotonic: float = 0.0
     used: list[dict[str, Any]] = field(default_factory=list)
     generated: list[dict[str, Any]] = field(default_factory=list)
     informed_by: str | None = None
     extras: dict[str, Any] = field(default_factory=dict)
 
     def record_input(self, *, kind: str, value: str | None = None, payload: dict[str, Any] | None = None) -> None:
-        self.used.append(_entity(kind=kind, value=value, payload=payload))
+        self.used.append(ActivityRecorder._entity(kind=kind, value=value, payload=payload))
 
     def record_output(self, *, kind: str, value: str | None = None, payload: dict[str, Any] | None = None) -> None:
-        self.generated.append(_entity(kind=kind, value=value, payload=payload))
+        self.generated.append(ActivityRecorder._entity(kind=kind, value=value, payload=payload))
 
     def annotate(self, key: str, value: Any) -> None:
         self.extras[key] = value
+
+    @staticmethod
+    def null() -> "ActivityRecorder":
+        """Sentinel recorder used when no ActivityLog is bound to the current context.
+
+        Callers still get the normal recorder API (record_input/output/annotate)
+        but writes are discarded — nothing is persisted because no log path exists.
+        """
+        return ActivityRecorder(
+            activity_id="",
+            activity_type="",
+            agent="",
+            component="",
+            started_at=ActivityLog.utc_now_iso(),
+            started_at_monotonic=time.monotonic(),
+        )
+
+    @staticmethod
+    def _entity(*, kind: str, value: str | None, payload: dict[str, Any] | None) -> dict[str, Any]:
+        content = value if value is not None else json.dumps(payload or {}, sort_keys=True, ensure_ascii=False)
+        content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        entity: dict[str, Any] = {
+            "@id": f"urn:nocturne:entity:{kind}:{content_hash[:16]}",
+            "@type": "prov:Entity",
+            "nocturne:kind": kind,
+            "nocturne:contentHash": content_hash,
+        }
+        if payload is not None:
+            entity["nocturne:payload"] = payload
+        return entity
 
 
 class ActivityLog:
@@ -104,7 +126,8 @@ class ActivityLog:
             activity_type=activity_type,
             agent=agent,
             component=component,
-            started_at=_utc_now_iso(),
+            started_at=ActivityLog.utc_now_iso(),
+            started_at_monotonic=time.monotonic(),
             informed_by=self._last_activity_id,
         )
         try:
@@ -130,7 +153,7 @@ class ActivityLog:
                 "nocturne:node": recorder.activity_type,
             },
             "prov:startedAtTime": recorder.started_at,
-            "prov:endedAtTime": _utc_now_iso(),
+            "prov:endedAtTime": ActivityLog.utc_now_iso(),
             "prov:used": recorder.used,
             "prov:generated": recorder.generated,
             "nocturne:conversationId": self.conversation_id,
@@ -138,7 +161,7 @@ class ActivityLog:
         }
         if recorder.informed_by is not None:
             entry["prov:wasInformedBy"] = {"@id": recorder.informed_by}
-        duration_ms = _duration_ms(recorder.started_at, entry["prov:endedAtTime"])
+        duration_ms = int((time.monotonic() - recorder.started_at_monotonic) * 1000)
         entry["nocturne:durationMs"] = duration_ms
         for key, value in recorder.extras.items():
             entry[f"nocturne:{key}"] = value
@@ -148,26 +171,10 @@ class ActivityLog:
         with self.log_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
+    @staticmethod
+    def utc_now_iso() -> str:
+        """UTC timestamp in ISO-8601, used for prov:startedAtTime / prov:endedAtTime.
 
-def _entity(*, kind: str, value: str | None, payload: dict[str, Any] | None) -> dict[str, Any]:
-    content = value if value is not None else json.dumps(payload or {}, sort_keys=True, ensure_ascii=False)
-    content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
-    entity: dict[str, Any] = {
-        "@id": f"urn:nocturne:entity:{kind}:{content_hash[:16]}",
-        "@type": "prov:Entity",
-        "nocturne:kind": kind,
-        "nocturne:contentHash": content_hash,
-    }
-    if payload is not None:
-        entity["nocturne:payload"] = payload
-    return entity
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(UTC).isoformat()
-
-
-def _duration_ms(started_at_iso: str, ended_at_iso: str) -> int:
-    started = datetime.fromisoformat(started_at_iso)
-    ended = datetime.fromisoformat(ended_at_iso)
-    return int((ended - started).total_seconds() * 1000)
+        Exposed (non-underscore) because ActivityRecorder.null() needs it too —
+        the PROV-O vocabulary is a stable public surface on this module."""
+        return datetime.now(UTC).isoformat()
