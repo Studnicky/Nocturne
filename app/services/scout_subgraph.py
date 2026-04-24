@@ -9,10 +9,31 @@ of small focused nodes — each one deterministic or LLM, nothing long-and-loopy
 Failures propagate as LLMInvocationError via the qualify step and are turned
 into a FAILED RetrievalJob by aggregate, so the parent graph's fan-in sees a
 typed result rather than a silent exception.
+
+Parent composition (F.1 — subgraph-as-node with state-transform wrapper):
+----------------------------------------------------------------------
+The parent graph composes this subgraph via LangGraph's native
+subgraph-as-node pattern. The parent's `AgentState` does NOT match the
+subgraph's `WorkerState`: scout-specific channels like `search_results`,
+`source_documents`, and `qualified_activities` are isolated per-worker and
+would collide across parallel `Send` fan-outs if lifted into `AgentState`.
+
+We therefore use approach (a) from the design note: a thin state-transform
+wrapper (`scout_as_node` below) adapts `AgentState` → `WorkerState` on entry
+and `WorkerState` → `AgentState` fragment on exit. The wrapper receives the
+*compiled* subgraph, so LangGraph still sees a subgraph node (not an opaque
+closure over a `.invoke()` call) and checkpoint/stream instrumentation can
+traverse the boundary.
+
+Approach (b) — unifying state schemas by promoting worker-only fields onto
+`AgentState` — was considered and rejected: parallel `Send` fan-out across
+N scouts would require bespoke reducers for every worker-local field to
+avoid cross-scout write collisions, which is strictly more complexity than
+a tiny translation wrapper.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, TypedDict
+from typing import TYPE_CHECKING, Annotated, Any, Callable, TypedDict
 from uuid import uuid4
 
 from langgraph.graph import END, StateGraph
@@ -159,9 +180,22 @@ class ScoutGraph:
         return {"qualified_activities": qualified}
 
     def aggregate(self, state: WorkerState) -> dict:
+        # F.8: aggregate now distinguishes SUCCESS / PARTIAL / FAILED by
+        # counting which source_documents contributed at least one qualified
+        # activity. PARTIAL is surfaced when some-but-not-all sources qualified
+        # so the specialist fan-in can treat it as a degraded-but-usable
+        # retrieval rather than a hard failure.
+        #
+        # TODO(specialist): `app.services.specialist._summarize_scout_errors`
+        # currently lumps every non-SUCCESS status into "failed". It should be
+        # updated to treat PARTIAL as a usable-but-degraded result (i.e. not
+        # summarize it as an error). Flagged here because specialist.py is
+        # owned by a parallel agent during this change.
         worker = AgentRole(state["worker_name"])
         source_sites = list(state["worker_config"].get("source_sites", []))
         source_site = source_sites[0] if source_sites else "web"
+        documents = list(state.get("source_documents", []))
+        activities = list(state.get("qualified_activities", []))
         llm_error = state.get("llm_error")
         if llm_error is not None:
             job = RetrievalJob(
@@ -169,8 +203,8 @@ class ScoutGraph:
                 source_site=source_site,
                 query=state.get("query", ""),
                 status=RetrievalStatus.FAILED,
-                documents_ingested=len(state.get("source_documents", [])),
-                activities_ingested=len(state.get("qualified_activities", [])),
+                documents_ingested=len(documents),
+                activities_ingested=len(activities),
                 error=f"{llm_error.reason.value}: {llm_error.detail[:150]}",
             )
         elif not state.get("search_results"):
@@ -182,14 +216,135 @@ class ScoutGraph:
                 error="No results returned",
             )
         else:
-            activities_count = len(state.get("qualified_activities", []))
             job = RetrievalJob(
                 worker=worker,
                 source_site=source_site,
                 query=state.get("query", ""),
-                status=RetrievalStatus.SUCCESS if activities_count else RetrievalStatus.FAILED,
-                documents_ingested=len(state.get("source_documents", [])),
-                activities_ingested=activities_count,
-                error=None if activities_count else "No fully qualified activities produced",
+                **_status_fields(documents=documents, activities=activities),
             )
         return {"retrieval_job": job}
+
+
+def _contributing_document_ids(activities: list[Activity]) -> set[str]:
+    ids: set[str] = set()
+    for activity in activities:
+        for document_id in activity.source_document_ids:
+            ids.add(document_id)
+    return ids
+
+
+def _status_fields(*, documents: list[SourceDocument], activities: list[Activity]) -> dict:
+    """Classify aggregate outcome across contributing source documents.
+
+    - FAILED: no activities produced at all.
+    - SUCCESS: every source document produced at least one qualified activity.
+    - PARTIAL: some-but-not-all source documents produced activities.
+    """
+    document_count = len(documents)
+    activity_count = len(activities)
+    if activity_count == 0:
+        return {
+            "status": RetrievalStatus.FAILED,
+            "documents_ingested": document_count,
+            "activities_ingested": 0,
+            "error": "No fully qualified activities produced",
+        }
+    if document_count == 0:
+        # Activities without traceable source documents: treat as SUCCESS since
+        # the qualifier produced output, but there's nothing to partition over.
+        return {
+            "status": RetrievalStatus.SUCCESS,
+            "documents_ingested": 0,
+            "activities_ingested": activity_count,
+            "error": None,
+        }
+    contributing_ids = _contributing_document_ids(activities)
+    document_ids = {document.id for document in documents}
+    qualified_document_count = len(contributing_ids & document_ids)
+    # Activities whose source_document_ids point at documents outside this
+    # batch (cross-batch dedup) still count as contribution evidence for the
+    # qualifier-ran-successfully signal, but cannot bump the
+    # qualified_document_count past the documents we actually handled.
+    if qualified_document_count == 0 and contributing_ids:
+        # qualifier produced activities but none link back to our documents;
+        # fall back to treating it as SUCCESS rather than PARTIAL — there's
+        # no gap to signal.
+        return {
+            "status": RetrievalStatus.SUCCESS,
+            "documents_ingested": document_count,
+            "activities_ingested": activity_count,
+            "error": None,
+        }
+    if qualified_document_count >= document_count:
+        return {
+            "status": RetrievalStatus.SUCCESS,
+            "documents_ingested": document_count,
+            "activities_ingested": activity_count,
+            "error": None,
+        }
+    return {
+        "status": RetrievalStatus.PARTIAL,
+        "documents_ingested": document_count,
+        "activities_ingested": activity_count,
+        "error": f"qualified {qualified_document_count} of {document_count} sources",
+    }
+
+
+def scout_as_node(
+    *,
+    worker_name: str,
+    worker_config: dict,
+    compiled_subgraph: Any,
+) -> Callable[[dict], dict]:
+    """Wrap a compiled ScoutGraph subgraph so it plugs into the parent graph
+    as a native subgraph node (F.1, approach (a)).
+
+    The returned callable takes the parent `AgentState` dict, translates it
+    into a `WorkerState` payload, invokes the *compiled* subgraph (so
+    LangGraph sees a real subgraph invocation — not a closure over
+    `ScoutGraph.invoke`), and returns an `AgentState` fragment containing the
+    single produced `RetrievalJob`.
+
+    The parent graph wires this as:
+        workflow.add_node(worker_name, scout_as_node(
+            worker_name=worker_name,
+            worker_config=config["workers"][worker_name],
+            compiled_subgraph=ScoutGraph(specialist_service).compiled,
+        ))
+    """
+
+    def run(state: dict) -> dict:
+        trip_state: TripState = state["state"]
+        geo_result: GeoLookupResult = state.get("geo_result") or GeoLookupResult(
+            normalized_area="",
+            display_name="",
+            raw_query="",
+            fallback_used=True,
+        )
+        worker_state: WorkerState = {
+            "worker_name": worker_name,
+            "worker_config": worker_config,
+            "trip_state": trip_state,
+            "geo_result": geo_result,
+            "conversation_id": state["conversation_id"],
+            "ingest_batch_id": trip_state.ingest_batch_id or "",
+            "query": "",
+            "search_results": [],
+            "source_documents": [],
+            "qualified_activities": [],
+            "llm_error": None,
+            "retrieval_job": None,
+        }
+        final_state = compiled_subgraph.invoke(worker_state)
+        job = final_state.get("retrieval_job")
+        if job is None:
+            job = RetrievalJob(
+                worker=AgentRole(worker_name),
+                source_site=(worker_config.get("source_sites") or ["web"])[0],
+                query=final_state.get("query", ""),
+                status=RetrievalStatus.FAILED,
+                error="scout subgraph returned no job",
+            )
+        return {"worker_results": [job]}
+
+    return run

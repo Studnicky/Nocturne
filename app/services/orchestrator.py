@@ -229,7 +229,7 @@ class NocturneOrchestrator:
         )
         worker_names = list(self.config.get("workers", {}).keys())
         for worker_name in worker_names:
-            workflow.add_node(worker_name, self._make_worker_node(worker_name))
+            workflow.add_node(worker_name, self._build_scout_node(worker_name))
             workflow.add_edge(worker_name, "proposal_specialist")
         workflow.add_conditional_edges(
             "specialist_plan",
@@ -255,44 +255,19 @@ class NocturneOrchestrator:
         for requirement in updated_state.requirements:
             if requirement.id in previous_ids:
                 continue
-            db.save_requirement_entity(requirement)
+            db.requirements.save_requirement_entity(requirement)
 
-    def _make_worker_node(self, worker_name: str):
-        from app.services.scout_subgraph import ScoutGraph, WorkerState
+    def _build_scout_node(self, worker_name: str):
+        """Compose the scout subgraph as a parent-graph node via the native
+        subgraph-as-node pattern (see `scout_subgraph.scout_as_node`)."""
+        from app.services.scout_subgraph import ScoutGraph, scout_as_node
 
-        scout_graph = ScoutGraph(self.specialist_service)
-
-        def worker_node(state: AgentState) -> dict:
-            worker_config = self.config["workers"][worker_name]
-            worker_state: WorkerState = {
-                "worker_name": worker_name,
-                "worker_config": worker_config,
-                "trip_state": state["state"],
-                "geo_result": state["geo_result"] or GeoLookupResult(
-                    normalized_area="", display_name="", raw_query="", fallback_used=True,
-                ),
-                "conversation_id": state["conversation_id"],
-                "ingest_batch_id": state["state"].ingest_batch_id or "",
-                "query": "",
-                "search_results": [],
-                "source_documents": [],
-                "qualified_activities": [],
-                "llm_error": None,
-                "retrieval_job": None,
-            }
-            final_state = scout_graph.invoke(worker_state)
-            job = final_state.get("retrieval_job")
-            if job is None:
-                job = RetrievalJob(
-                    worker=AgentRole(worker_name),
-                    source_site=(worker_config.get("source_sites") or ["web"])[0],
-                    query=final_state.get("query", ""),
-                    status=RetrievalStatus.FAILED,
-                    error="scout subgraph returned no job",
-                )
-            return {"worker_results": [job]}
-
-        return worker_node
+        compiled_subgraph = ScoutGraph(self.specialist_service).compiled
+        return scout_as_node(
+            worker_name=worker_name,
+            worker_config=self.config["workers"][worker_name],
+            compiled_subgraph=compiled_subgraph,
+        )
 
 
 def _latest_user_message(messages: list[BaseMessage]) -> str:
