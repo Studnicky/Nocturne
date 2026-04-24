@@ -19,7 +19,12 @@ def record_agent_usage(
         output_text=output_text,
         response_metadata=response_metadata or {},
     )
-    db.conversations.track_usage(conversation_id, agent, input_tokens, output_tokens)
+    db.conversations.track_usage(
+        conversation_id=conversation_id,
+        agent=agent,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+    )
 
 
 def normalize_usage(

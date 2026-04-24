@@ -119,11 +119,18 @@ class ConversationRepository:
 
     def track_usage(
         self,
+        *,
         conversation_id: str,
         agent: AgentRole,
         input_tokens: int,
         output_tokens: int,
     ) -> None:
+        """Persist one token-usage record tied to a conversation.
+
+        Writes a ``:TokenUsage`` node with ``:agentName``, ``:inputTokens``,
+        ``:outputTokens`` plus a ``:hasUsage`` edge from the conversation IRI.
+        Multiple calls per agent per conversation accumulate — ``get_usage``
+        sums them on read."""
         usage_id = str(uuid.uuid4())
         usage_iri = self._store.iri(f"usage:{usage_id}")
         conv_iri = self._conv_iri(conversation_id)
