@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cost attribution and billing (§D) · Nocturne</title>
+  <meta name="description" content="Design notes answering PDF §D: different models at different price points per agent, accurate cost-per-conversation, and exposing usage data for client-facing billing dashboards.">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar"><div class="sidebar-inner" id="sidebar-placeholder"></div></aside>
+
+    <main class="main">
+      <div class="intro">
+        <h2>Cost attribution and billing</h2>
+        <p>Design notes answering PDF §D. Three questions, three answers.</p>
+      </div>
+
+      <section id="q1">
+        <h2>Q1. How would you handle different models at different price points per agent?</h2>
+        <p>Most of this already works in the demo. Every agent declares its provider and model in the config. <code>PUT /settings</code> lets you change an agent's provider or model at runtime without editing files or restarting. The pricing table (<code>app/domain/model_pricing.py</code>) is keyed on <code>(provider, model)</code>, and the <code>/cost</code> endpoint applies the per-agent rate to each agent's token totals. Adding a new model with its own price is a one-line registry change today.</p>
+        <p>What changes for production:</p>
+        <h3>Prices move out of code into a table</h3>
+        <p>Prices change. Having them hardcoded in a Python module means every price adjustment needs a deploy, and there's no audit trail of what rate applied when. Production version is a pricing table in Postgres (or whatever primary database the billing system uses), with an <code>effective_from</code> and <code>effective_to</code> on each row so historical costs can be recomputed from the rate that was actually in effect at the time.</p>
+        <h3>More rate columns per model</h3>
+        <p>Today we track input-token and output-token prices. That's not enough at real billing accuracy:</p>
+        <ul>
+          <li><strong>Cached-input pricing.</strong> Anthropic and Google both offer roughly a 90% discount on input tokens that are cache hits (repeated prompt prefixes the provider has already processed). If we price cached tokens at the normal input rate, heavy-cache workloads get overbilled by 3-10x. The provider's API response tells us how many tokens were served from cache, pricing table needs a separate column for that rate, cost math splits accordingly.</li>
+          <li><strong>Reasoning/thinking tokens.</strong> Claude's extended thinking and Gemini's reasoning mode both charge for internal reasoning tokens that aren't in the visible output. Provider itemizes them on the response, they need their own rate column.</li>
+          <li><strong>Tool-use tokens.</strong> When a model calls a tool, the tool definition itself costs tokens the provider bills for, often at the input rate but not always.</li>
+        </ul>
+        <p>Each gets its own column on the pricing row and its own line on the per-call usage record, so the invoice itemizes them rather than silently folding them into input.</p>
+        <h3>Tier-aware pricing</h3>
+        <p>At scale, not every tenant pays the same rate for the same model. Enterprise contracts negotiate lower rates. Volume customers hit discount tiers. Some customers bring their own provider account (BYOK) and we just bill a service fee on top. Table's key extends from <code>(provider, model)</code> to <code>(provider, model, tier)</code>. Tier is resolved per tenant from the contract record at the moment a call is priced.</p>
+      </section>
+
+      <section id="q2">
+        <h2>Q2. How would you calculate cost-per-conversation accurately?</h2>
+        <p>The demo has the right data model and the wrong read path. The <code>/cost</code> endpoint's own docstring is honest about this:</p>
+        <blockquote><em>Pricing is computed from the current orchestrator config + runtime overrides, the active (provider, model) rate is applied to every prior token for that agent. Per-call routing history isn't persisted, so the numbers are demo-grade rather than exact billing truth.</em></blockquote>
+        <p>That sentence is the structural bug. If a customer's conversation happened yesterday when Claude Haiku cost $X, and today we've switched that agent to a different model costing $Y, today's <code>/cost</code> retroactively computes yesterday's conversation at $Y. The bill changes under the customer. Not acceptable for real billing.</p>
+        <h3>Fix: snapshot the rate at write time, not at read time</h3>
+        <p>When a call happens, the pricing row that was in effect for that call gets frozen onto the usage record alongside the token counts (input rate, output rate, cached rate, reasoning rate, tool rate, the provider and model that actually served the call, a timestamp). <code>/cost</code> becomes a sum over stored rates rather than a lookup against the current table. Current prices never touch historical cost.</p>
+        <h3>A few other things needed for billing-accurate</h3>
+        <p><strong>Persist provider and model per call, not just per agent.</strong> Today the <code>:TokenUsage</code> node records which agent made the call. If that agent's model changed mid-conversation (runtime override, A/B rollout), the historical record can't reconstruct what actually served each call. Add <code>:provider</code> and <code>:model</code> to every usage record.</p>
+        <p><strong>Split token counts by type.</strong> Combined with Q1's rate columns, each usage record carries separate counts for normal input, cached input, output, reasoning, and tool tokens. Cost math multiplies each count by its own rate.</p>
+        <p><strong>Make usage events idempotent.</strong> Every usage record gets a stable event ID at write time. If something retries a provider call (provider SDK auto-retries on 5xx, our own code might retry after a network blip), retry uses the same event ID. Billing layer deduplicates on event ID before summing. Without this, a network blip turns into a double-charge.</p>
+        <p><strong>Reconcile against provider invoices.</strong> Providers send monthly usage reports. A monthly batch job pulls Anthropic, OpenAI, and Google's own usage exports and joins them against our usage records. Any tenant whose computed cost drifts from our share of the provider's bill by more than a threshold gets flagged for finance review. Without this, any systemic bug (a cache-hit field we're missing, a tier we're mispricing) grows silently until the end-of-month bill arrives and doesn't match.</p>
+        <p><strong>Multi-currency.</strong> If any tenant pays in non-USD, currency and FX rate both get snapshotted onto the usage record at write time. Same reason as pricing, the rate in effect at the time of the call is what matters, not today's.</p>
+        <p>None of this changes the <code>/cost</code> endpoint's external signature. Read path is still "sum over usage records". What changes is what those records carry and when the rate lookup happens.</p>
+      </section>
+
+      <section id="q3">
+        <h2>Q3. How would you expose usage data for client-facing billing dashboards?</h2>
+        <p>Three surfaces, each for a different audience and use case.</p>
+        <h3>REST rollup endpoints</h3>
+        <p><code>/conversations/{id}/cost</code> is the leaf endpoint we already have. The missing tiers above it:</p>
+        <ul>
+          <li><code>/billing/users/{id}/usage?from=&amp;to=&amp;granularity=day|week|month</code>, per-user cost, time-series, for the user's own dashboard.</li>
+          <li><code>/billing/workspaces/{id}/usage?...</code>, same shape at a workspace level for team bills.</li>
+          <li><code>/billing/tenants/{id}/usage?...</code>, tenant-level aggregation for B2B billing.</li>
+        </ul>
+        <p>Each returns a time-series at the requested granularity, grouped by agent and by model. All three are backed by the same SPARQL sum over the stored usage records the demo already persists, they just add the <code>tenant</code>, <code>user</code>, or <code>workspace</code> filter clause.</p>
+        <h3>Export formats</h3>
+        <p>Usage endpoints also accept format parameters:</p>
+        <ul>
+          <li>CSV for accounting imports (finance teams want to reconcile against their internal GL).</li>
+          <li>JSON-LD for audit (reuses the same serialization the demo already uses for conversation export).</li>
+        </ul>
+        <h3>Materialized invoices</h3>
+        <p>Every month on the period close, a batch job rolls usage up into a frozen invoice document per tenant (<code>/billing/tenants/{id}/invoices/{period}</code>). Once materialized, the invoice never recomputes, it's the source of truth for billing disputes. Usage records can still be added after close (delayed reconciliation, adjustments), but they go onto the next period's invoice, not back into the closed one.</p>
+        <h3>Usage event stream for real-time consumers</h3>
+        <p>On top of the graph writes, each LLM call also publishes a usage event onto a broker (Kafka, Redis Streams, or a managed equivalent). Event carries everything needed to reconstruct a billable unit: event ID, tenant, user, conversation, agent, provider, model, token counts by type, rate snapshot, computed cost, currency, timestamp, request ID. Consumers subscribe for different reasons:</p>
+        <ul>
+          <li>A data warehouse (ClickHouse, BigQuery, Snowflake) ingests the stream for analytics and ad-hoc queries. Finance running their own reports rather than waiting on custom endpoints.</li>
+          <li>Invoice-sync pipeline (Stripe's usage-based billing, or equivalent) posts events directly to the billing provider so invoices reflect real usage without our code having to model the billing provider's data structures.</li>
+          <li>Live tenant dashboard gets events pushed over websocket for real-time "cost-so-far-today" displays without polling.</li>
+        </ul>
+        <p>Event-sourced billing is what lets an invoicing dispute actually get resolved. "Show me every call on 2026-04-24 between 14:00 and 15:00 UTC for tenant X" becomes a stream replay, not a reconciliation of three different aggregate reports.</p>
+        <h3>Prometheus metrics</h3>
+        <p>Same counters that feed the graph also get exposed on <code>/metrics</code> (cost per agent, cost per model, cost per tenant, cache-hit rates, reasoning-token fraction). Grafana and the existing ops dashboards read these directly so time-series charting doesn't need a separate data pipeline.</p>
+        <h3>Admin-side views</h3>
+        <p>Beyond what the customer sees, operator dashboard needs: per-tenant margin (what we paid the provider vs what the tenant pays us), outlier conversations (which single sessions cost unusually much), cache-hit rates per agent (drops in cache hits spike cost quickly and are usually the first sign a prompt change broke caching).</p>
+        <p>Tooling is well-understood: Grafana + Prometheus for time-series, ClickHouse for event storage and ad-hoc analytics, the broker of choice for the stream. The interesting engineering is the write path in Q2 that makes the data accurate in the first place.</p>
+      </section>
+
+      <footer>
+        <p><strong>Footnote.</strong> These notes are a peer-review product with AI. Gemini and Codex handled exploration and tradeoff work, Claude did drafting and pushback. Direction and shape are mine.</p>
+        <p>The system they describe wasn't built from scratch for this code test. It started as city-exploration, a personal hobby project I've been working on since October 2025 in Next.js/TypeScript (same domain, same graph-based preference filtering, same semantic web underpinnings). For this walkthrough I rewrote the core in Python, swapped the custom orchestration for LangGraph, and assembled Nocturne as the demo. Patterns from synoma (my Node.js LLM router) and from the cool ideas graveyard that is my backup hard drive carry through.</p>
+      </footer>
+    </main>
+  </div>
+
+  <script src="assets/sidebar.js"></script>
+  <script>
+    initSidebar([
+      { href: '#q1', label: 'Q1. Different price points' },
+      { href: '#q2', label: 'Q2. Cost-per-conversation' },
+      { href: '#q3', label: 'Q3. Billing dashboards' }
+    ], 'cost.html');
+  </script>
+</body>
+</html>

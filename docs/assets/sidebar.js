@@ -11,7 +11,10 @@ function initSidebar(tocItems, activePage) {
   const pages = [
     { href: 'index.html',        label: 'Overview' },
     { href: 'architecture.html', label: 'Architecture' },
-    { href: 'design.html',       label: 'Design (A–D)' },
+    { href: 'streaming.html',    label: 'Design §A. Streaming' },
+    { href: 'quality.html',      label: 'Design §B. Quality' },
+    { href: 'scaling.html',      label: 'Design §C. Scaling' },
+    { href: 'cost.html',         label: 'Design §D. Cost' },
     { href: 'roadmap.html',      label: 'Roadmap' },
     { href: 'code-map.html',     label: 'Code Map' },
     { href: REPO,                label: 'GitHub ↗' },

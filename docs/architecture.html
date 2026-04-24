@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Architecture — Nocturne</title>
+  <title>Architecture · Nocturne</title>
   <meta name="description" content="How Nocturne's LangGraph DAG, scout subgraph, SPARQL hard gates, and PROV-O audit trail fit together.">
   <link rel="stylesheet" href="assets/site.css">
 </head>
@@ -28,7 +28,7 @@ specialist_plan → route_after_plan (conditional)
     └─ Send[] → each scout worker named in the plan
 scout.&lt;name&gt; → proposal_specialist
 proposal_specialist → END</code></pre>
-        <p>The conditional edge from <code>concierge_intake</code> is the handoff. It inspects <code>TripState.handoff.ready</code> which is set by the intake LLM once every required slot is populated. On the same turn the route resolves to <code>specialist_plan</code>, then fan-out runs, then the specialist composes the reply — one HTTP roundtrip, no dummy handoff message.</p>
+        <p>The conditional edge from <code>concierge_intake</code> is the handoff. It inspects <code>TripState.handoff.ready</code> which is set by the intake LLM once every required slot is populated. On the same turn the route resolves to <code>specialist_plan</code>, then fan-out runs, then the specialist composes the reply, one HTTP roundtrip, no dummy handoff message.</p>
       </section>
 
       <section id="scout-subgraph">
@@ -38,25 +38,25 @@ proposal_specialist → END</code></pre>
    (pre)      (tool)   (I/O)  (LLM post)  (fan-in shape)</code></pre>
         <div class="grid-2">
           <div class="card"><h3>build_query</h3><p>Pre-processor. Composes the search string from preferences, geo-result, and worker-config template. No network calls.</p></div>
-          <div class="card"><h3>search</h3><p>Runs the configured <code>SearchBackend</code> — DDG HTML scrape, Anthropic native <code>web_search_20250305</code>, or Gemini Google-Search grounding. Records a PROV-O activity with backend + URL list.</p></div>
+          <div class="card"><h3>search</h3><p>Runs the configured <code>SearchBackend</code>.DDG HTML scrape, Anthropic native <code>web_search_20250305</code>, or Gemini Google-Search grounding. Records a PROV-O activity with backend + URL list.</p></div>
           <div class="card"><h3>fetch</h3><p><code>PageFetcher</code> pulls each URL with an SSRF guard (scheme allowlist + private-IP block) and persists (or dedupes) a <code>SourceDocument</code>.</p></div>
           <div class="card"><h3>qualify</h3><p>Post-processor. Runs the <code>ActivityQualifier</code> LLM over each document, producing structured <code>Activity</code> candidates with <code>start_date</code>/<code>end_date</code>, tags, and source-doc backrefs. Catches <code>LLMInvocationError</code> and degrades to <code>FAILED</code> status instead of crashing the turn.</p></div>
           <div class="card"><h3>aggregate</h3><p>Writes activities into the triplestore, computes <code>RetrievalStatus</code> (<code>OK</code> / <code>PARTIAL</code> / <code>FAILED</code>), emits the fan-in shape the parent DAG expects.</p></div>
           <div class="card"><h3>scout_as_node</h3><p>Adapter. Translates top-level <code>AgentState</code> into the subgraph's <code>WorkerState</code> pre-invoke and maps the subgraph's final state back post-invoke. Lets the top-level DAG treat each worker as one node even though it's a five-node subgraph underneath.</p></div>
         </div>
-        <p>The pre/post pattern the code-test asks for lives here: <code>build_query</code> transforms LLM-shaped preferences → search-backend request format; <code>qualify</code> transforms raw HTML/search-tool output → clean <code>Activity</code> records. Failure handling is per-node and never silently loses the request — see the status codes on <code>/conversations/{id}</code>.</p>
+        <p>The pre/post pattern the code-test asks for lives here: <code>build_query</code> transforms LLM-shaped preferences → search-backend request format; <code>qualify</code> transforms raw HTML/search-tool output → clean <code>Activity</code> records. Failure handling is per-node and never silently loses the request, see the status codes on <code>/conversations/{id}</code>.</p>
       </section>
 
       <section id="sparql-gates">
         <h2>SPARQL hard gates</h2>
         <p>Filters are <strong>not</strong> LLM prompt hints. They are SPARQL <code>FILTER</code> clauses applied to qualified activities:</p>
         <ul>
-          <li><strong>City / area</strong> — <code>?activity :city ?city</code> with a containment predicate on the normalized area IRI.</li>
-          <li><strong>Date range</strong> — <code>?activity :startDate ?start ; :endDate ?end</code> as <code>xsd:date</code> literals, with a range-overlap filter; falls back to substring match on the free-text window when <code>parsed_visit_window</code> is absent.</li>
-          <li><strong>Age</strong> — <code>?activity :minAge ?minAge</code> filtered against <code>TripState.preferences.age</code>. Age-restricted interest terms are silently moved to <code>hard_excludes</code> rather than prompting the user to lie.</li>
-          <li><strong>Budget</strong> — <code>?activity :priceUsd ?price</code> with a range filter parametrized by <code>budget.min_amount</code> / <code>budget.max_amount</code>.</li>
-          <li><strong>Alcohol</strong> — <code>?activity :tags ?tag . FILTER(?tag != "alcohol")</code> when the traveller is under the region's legal threshold.</li>
-          <li><strong>Family-friendly / accessibility</strong> — tag-level filters driven by preference flags and hard_excludes.</li>
+          <li><strong>City / area</strong>: <code>?activity :city ?city</code> with a containment predicate on the normalized area IRI.</li>
+          <li><strong>Date range</strong>: <code>?activity :startDate ?start ; :endDate ?end</code> as <code>xsd:date</code> literals, with a range-overlap filter; falls back to substring match on the free-text window when <code>parsed_visit_window</code> is absent.</li>
+          <li><strong>Age</strong>: <code>?activity :minAge ?minAge</code> filtered against <code>TripState.preferences.age</code>. Age-restricted interest terms are silently moved to <code>hard_excludes</code> rather than prompting the user to lie.</li>
+          <li><strong>Budget</strong>: <code>?activity :priceUsd ?price</code> with a range filter parametrized by <code>budget.min_amount</code> / <code>budget.max_amount</code>.</li>
+          <li><strong>Alcohol</strong>: <code>?activity :tags ?tag . FILTER(?tag != "alcohol")</code> when the traveller is under the region's legal threshold.</li>
+          <li><strong>Family-friendly / accessibility</strong>: tag-level filters driven by preference flags and hard_excludes.</li>
         </ul>
         <p>Because gates are SPARQL, the model cannot propose an activity that violates them. The triplestore is the authority; the LLM proposes, the graph disposes.</p>
       </section>
@@ -65,14 +65,14 @@ proposal_specialist → END</code></pre>
         <h2>State shape</h2>
         <p>Every turn carries an <code>AgentState</code> TypedDict through LangGraph. Key fields:</p>
         <ul>
-          <li><code>messages</code> — LangChain message list (mutated by each agent node)</li>
-          <li><code>state</code> — <code>TripState</code> (<code>preferences</code>, <code>requirements</code>, <code>handoff</code>)</li>
-          <li><code>conversation_id</code> — persistence key</li>
-          <li><code>response_agent</code> — <code>AgentRole</code> stamped on the outgoing assistant message</li>
-          <li><code>geo_result</code> — area disambiguation output from intake, reused by scouts</li>
-          <li><code>worker_results</code> — accumulator for fan-in, appended via <code>append_worker_results</code> reducer</li>
+          <li><code>messages</code>: LangChain message list (mutated by each agent node)</li>
+          <li><code>state</code>: <code>TripState</code> (<code>preferences</code>, <code>requirements</code>, <code>handoff</code>)</li>
+          <li><code>conversation_id</code>: persistence key</li>
+          <li><code>response_agent</code>: <code>AgentRole</code> stamped on the outgoing assistant message</li>
+          <li><code>geo_result</code>: area disambiguation output from intake, reused by scouts</li>
+          <li><code>worker_results</code>: accumulator for fan-in, appended via <code>append_worker_results</code> reducer</li>
         </ul>
-        <p>Conversation history + state + requirements + activities + sources + usage all serialize round-trippably to JSON-LD via <code>GET /conversations/{id}/export.jsonld</code>. Re-import with <code>POST</code> to the same path replaces the conversation in place — useful for test fixtures and for moving a conversation between environments.</p>
+        <p>Conversation history + state + requirements + activities + sources + usage all serialize round-trippably to JSON-LD via <code>GET /conversations/{id}/export.jsonld</code>. Re-import with <code>POST</code> to the same path replaces the conversation in place, useful for test fixtures and for moving a conversation between environments.</p>
       </section>
 
       <section id="provenance">
@@ -83,17 +83,17 @@ proposal_specialist → END</code></pre>
           <li>Activity type (e.g. <code>anthropic_web_scout.search</code>, <code>activity_qualifier.qualify</code>)</li>
           <li>Agent, component, start/end timestamps, monotonic duration</li>
           <li>Structured input/output payloads (queries, URLs, counts, first N results)</li>
-          <li>Annotations — <code>llmErrorReason</code>, <code>ingestBatchId</code>, <code>turnIndex</code></li>
+          <li>Annotations.<code>llmErrorReason</code>, <code>ingestBatchId</code>, <code>turnIndex</code></li>
           <li>Token-usage records for LLM activities, via <code>normalize_usage</code></li>
         </ul>
       </section>
 
       <section id="readiness">
         <h2>Readiness &amp; graceful misconfig</h2>
-        <p>The service boots without any provider key on purpose — operators often inject keys at runtime. The startup banner logs per-agent resolved config:</p>
+        <p>The service boots without any provider key on purpose, operators often inject keys at runtime. The startup banner logs per-agent resolved config:</p>
 <pre><code>[nocturne] startup: agent=concierge_intake    provider=anthropic model=claude-haiku-4-5 key=ready
 [nocturne] startup: agent=proposal_specialist provider=anthropic model=claude-haiku-4-5 key=MISSING (ANTHROPIC_API_KEY)
-[nocturne] startup: proposal_specialist cannot dispatch — no key for ANTHROPIC_API_KEY.
+[nocturne] startup: proposal_specialist cannot dispatch, no key for ANTHROPIC_API_KEY.
     POST /conversations/{id}/messages will return 503 until resolved.
     Option A (env):     set ANTHROPIC_API_KEY in .env and restart.
     Option B (runtime): curl -X PUT http://localhost:8000/settings \
@@ -110,22 +110,22 @@ proposal_specialist → END</code></pre>
     "runtime": "curl -X PUT http://localhost:8000/settings -H 'Content-Type: application/json' -d '{\"anthropic_api_key\":\"sk-...\"}'"
   }
 }</code></pre>
-        <p>Provider SDK auth errors that leak through mid-turn fall back to the same helpful shape via <code>app/core/readiness.py</code>. The source-of-truth for readiness is <code>readiness_snapshot()</code> — the same function the HTTP guard and the startup banner use.</p>
+        <p>Provider SDK auth errors that leak through mid-turn fall back to the same helpful shape via <code>app/core/readiness.py</code>. The source-of-truth for readiness is <code>readiness_snapshot()</code>, the same function the HTTP guard and the startup banner use.</p>
       </section>
 
       <section id="token-usage">
         <h2>Token usage &amp; drift</h2>
         <p>Provider SDK envelopes drift in three dimensions; <code>app/services/token_usage.py</code> decodes all three:</p>
         <ol>
-          <li><strong>Envelope location</strong> — <code>response_metadata.token_usage</code> (older OpenAI binding), <code>response_metadata.usage</code> (Anthropic native), <code>usage_metadata</code> (langchain-core standard).</li>
-          <li><strong>Key-name aliases</strong> — <code>prompt_tokens</code> ≡ <code>input_tokens</code> ≡ <code>prompt_token_count</code>.</li>
-          <li><strong>Value types</strong> — some providers return ints, some strings; <code>_as_int</code> coerces both.</li>
+          <li><strong>Envelope location</strong>: <code>response_metadata.token_usage</code> (older OpenAI binding), <code>response_metadata.usage</code> (Anthropic native), <code>usage_metadata</code> (langchain-core standard).</li>
+          <li><strong>Key-name aliases</strong>: <code>prompt_tokens</code> ≡ <code>input_tokens</code> ≡ <code>prompt_token_count</code>.</li>
+          <li><strong>Value types</strong>: some providers return ints, some strings, <code>_as_int</code> coerces both.</li>
         </ol>
         <p>When no recognized envelope is present we fall back to a whitespace word-count estimate and emit a <code>WARNING</code> log so provider-SDK drift becomes visible in ops rather than silently under-billing. Known blind spots we explicitly surface in docstrings: cache-read input (over-billed at 100%), reasoning/thinking tokens (currently folded into <code>output_tokens</code>).</p>
       </section>
 
       <footer>
-        <p>See also: <a href="design.html">Design (A–D)</a> · <a href="roadmap.html">Roadmap</a> · <a href="code-map.html">Interactive code map</a> · <a href="https://github.com/Studnicky/Nocturne">GitHub</a></p>
+        <p>See also: <a href="streaming.html">§A</a> · <a href="quality.html">§B</a> · <a href="scaling.html">§C</a> · <a href="cost.html">§D</a> · <a href="roadmap.html">Roadmap</a> · <a href="code-map.html">Interactive code map</a> · <a href="https://github.com/Studnicky/Nocturne">GitHub</a></p>
       </footer>
     </main>
   </div>

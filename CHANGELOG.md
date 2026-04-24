@@ -22,15 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Activity`) and SPARQL hard gates applied before ranking. Date is a REQUIRED
   gate; `hard_excludes` runs as structural `FILTER NOT EXISTS`; age, alcohol,
   family-friendly, and accessibility all enforced as hard SPARQL filters.
-- PROV-O ND-JSON audit log — one line per graph-node execution, keyed by
+- PROV-O ND-JSON audit log, one line per graph-node execution, keyed by
   `request_id`, written to `logs/<conversation_id>/<request_id>.ndjson`. Tests
   assert against the log rather than LLM text.
 - JSON-LD conversation export/import via `GET`/`POST /conversations/{id}/export.jsonld`.
   Round-trippable; covered by an E2E test.
-- Runtime provider/model overrides via `GET`/`PUT`/`DELETE /settings` —
+- Runtime provider/model overrides via `GET`/`PUT`/`DELETE /settings`,
   per-agent swap and API-key injection with no restart. `PUT` and `DELETE`
   invalidate the compiled-graph cache so adapters rebind on the next turn.
-- Cross-batch `SourceDocument` dedup on the save path — a pre-existing
+- Cross-batch `SourceDocument` dedup on the save path, a pre-existing
   `content_hash` (scoped to the conversation) short-circuits persistence and
   surfaces `nocturne:deduplicated: true` in the PROV-O log.
 - Orchestrator cache: the compiled LangGraph is built once per process and
