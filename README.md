@@ -137,6 +137,9 @@ docker compose run --rm nocturne pytest tests/
 6. JSON-LD import does no deep schema validation. `POST /conversations/{id}/export.jsonld` accepts anything matching the Pydantic surface.
 7. Source-document `raw_text` is included verbatim in exports. PII risk if scraped pages had sensitive content.
 8. Model-price drift. The cost endpoint applies *current* pricing to all historical tokens — no price snapshot is captured at turn time.
+9. Cache-read input tokens aren't separated from regular input tokens. Anthropic + Gemini bill cached prompt prefix at ~10% of normal rate; we count it at 100%, so `/cost` over-reports when prompt caching actually hits. `app/domain/model_pricing.py` would need a `cached_input_per_million` column.
+10. Reasoning / thinking tokens are lumped into the output column. Claude-thinking and Gemini-2.5-pro emit a separate "thoughts" token count; we neither read it nor price it separately. This under-reports spend on reasoning-heavy runs. Addressed by exposing `output_token_details.reasoning` as a third `AgentCost` column.
+11. Token decoding logs a drift warning (`token_usage.normalize_usage: no recognised metadata envelope`) if the provider SDK ships a new envelope shape we don't know about. Operators should treat that warning as a cost-accuracy incident.
 
 ## Design
 

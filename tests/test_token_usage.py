@@ -27,6 +27,18 @@ from app.services.token_usage import normalize_usage
             200,
             60,
         ),
+        # Anthropic native SDK: response_metadata["usage"]["input_tokens" | "output_tokens"]
+        (
+            {"usage": {"input_tokens": 150, "output_tokens": 80}},
+            150,
+            80,
+        ),
+        # Gemini native SDK (bypasses langchain): prompt_token_count / candidates_token_count
+        (
+            {"usage_metadata": {"prompt_token_count": 99, "candidates_token_count": 33}},
+            99,
+            33,
+        ),
         # langchain-core standard: response_metadata["usage_metadata"]
         (
             {"usage_metadata": {"input_tokens": 42, "output_tokens": 7}},
@@ -41,6 +53,18 @@ from app.services.token_usage import normalize_usage
             },
             10,
             3,
+        ),
+        # Stringified counts (some providers return "123" not 123)
+        (
+            {"token_usage": {"prompt_tokens": "77", "completion_tokens": "11"}},
+            77,
+            11,
+        ),
+        # Top-level envelope (no nesting) — Anthropic sometimes emits this way
+        (
+            {"input_tokens": 222, "output_tokens": 88},
+            222,
+            88,
         ),
     ],
 )
@@ -80,3 +104,17 @@ def test_normalize_usage_ignores_malformed_metadata() -> None:
     )
     assert input_tokens == 3
     assert output_tokens == 2
+
+
+def test_normalize_usage_logs_warning_on_drift(caplog: pytest.LogCaptureFixture) -> None:
+    """When no recognised envelope is present, the fallback MUST emit a
+    warning so operators see that provider SDK drift is masking real counts."""
+    with caplog.at_level("WARNING", logger="app.services.token_usage"):
+        normalize_usage(
+            input_text="hello world",
+            output_text="reply reply",
+            response_metadata={"some_brand_new_key_the_provider_just_added": {"tokens": 100}},
+        )
+    warnings = [record for record in caplog.records if record.levelname == "WARNING"]
+    assert warnings, "expected a drift-warning log entry"
+    assert "no recognised metadata envelope" in warnings[0].getMessage()
