@@ -6,11 +6,51 @@ from scalar_fastapi import get_scalar_api_reference
 from app.api.conversations import router as conversations_router
 from app.api.settings import router as settings_router
 from app.core.config import settings
+from app.core.readiness import readiness_snapshot
 from app.database.manager import db
 from app.observability.request_context import RequestIdMiddleware
 
 
 logger = logging.getLogger(__name__)
+
+
+def _log_startup_readiness() -> None:
+    """Log resolved per-agent (provider, model, key-present) at startup.
+
+    Prints a one-line summary per agent so operators can confirm the resolved
+    config matches their intent, then — only if keys are missing — a multiline
+    guidance block explaining how to supply them via ``.env`` or ``PUT /settings``.
+    """
+    snapshot = readiness_snapshot()
+    if not snapshot.agents:
+        logger.warning(
+            "[nocturne] startup: no agents found in %s — check CONFIG_PATH.",
+            settings.config_path,
+        )
+        return
+    for agent in snapshot.agents:
+        status = "key=ready" if agent.has_key else f"key=MISSING ({agent.env_var})"
+        logger.info(
+            "[nocturne] startup: agent=%s provider=%s model=%s %s",
+            agent.agent,
+            agent.provider,
+            agent.model,
+            status,
+        )
+    if not snapshot.is_ready:
+        missing_agents = ", ".join(a.agent for a in snapshot.missing)
+        missing_envs = ", ".join(sorted({a.env_var for a in snapshot.missing if a.env_var}))
+        logger.warning(
+            "[nocturne] startup: %s cannot dispatch — no key for %s.\n"
+            "    POST /conversations/{id}/messages will return 503 until resolved.\n"
+            "    Option A (env):     set %s in .env and restart.\n"
+            "    Option B (runtime): curl -X PUT http://localhost:8000/settings "
+            "-H 'Content-Type: application/json' "
+            "-d '{\"anthropic_api_key\":\"sk-ant-...\"}'",
+            missing_agents,
+            missing_envs,
+            missing_envs,
+        )
 
 
 app = FastAPI(
@@ -26,17 +66,7 @@ app.add_middleware(RequestIdMiddleware)
 
 db.load_initial_data(settings.ttl_path)
 
-if (
-    not settings.anthropic_api_key
-    and not settings.openai_api_key
-    and not settings.google_api_key
-):
-    logger.warning(
-        "[nocturne] WARNING: no provider API key set (ANTHROPIC_API_KEY / "
-        "OPENAI_API_KEY / GOOGLE_API_KEY). Set one in .env, or inject at runtime:\n"
-        "    curl -X PUT http://localhost:8000/settings -H 'Content-Type: application/json' \\\n"
-        "      -d '{\"anthropic_api_key\":\"sk-ant-...\"}'"
-    )
+_log_startup_readiness()
 
 app.include_router(conversations_router, prefix="/conversations", tags=["Conversations"])
 app.include_router(settings_router, prefix="/settings", tags=["Settings"])

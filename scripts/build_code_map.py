@@ -463,17 +463,28 @@ class CodeMapBuilder:
     # DAG
 
     def _register_dag_edges(self) -> None:
-        prefix = "app.services.orchestrator.NocturneOrchestrator"
+        orch = "app.services.orchestrator.NocturneOrchestrator"
+        scout = "app.services.scout_subgraph.ScoutGraph"
+        scout_as = "app.services.scout_subgraph.scout_as_node"
         dag_edges: list[tuple[str, str, str]] = [
-            (f"{prefix}.intake_node", f"{prefix}.specialist_plan_node", "handoff.ready"),
+            # top-level orchestrator DAG
+            (f"{orch}.intake_node", f"{orch}.specialist_plan_node", "handoff.ready"),
             (
-                f"{prefix}.specialist_plan_node",
-                f"{prefix}._make_worker_node",
+                f"{orch}.specialist_plan_node",
+                f"{orch}._build_scout_node",
                 "Send[] per retrieval_plan.tasks",
             ),
+            (f"{orch}._build_scout_node", scout_as, "subgraph-as-node wrapper"),
+            (scout_as, f"{scout}.invoke", "compiled ScoutGraph entry"),
+            # scout subgraph internal pipeline
+            (f"{scout}.build_query", f"{scout}.search", ""),
+            (f"{scout}.search", f"{scout}.fetch", ""),
+            (f"{scout}.fetch", f"{scout}.qualify", ""),
+            (f"{scout}.qualify", f"{scout}.aggregate", ""),
+            # fan-in back into the top-level graph
             (
-                f"{prefix}._make_worker_node",
-                f"{prefix}.specialist_node",
+                f"{orch}._build_scout_node",
+                f"{orch}.specialist_node",
                 "fan-in via append_worker_results",
             ),
         ]

@@ -11,6 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 import yaml
 
 from app.core.config import settings
+from app.core.readiness import format_http_detail, readiness_snapshot
 from app.core.runtime_overrides import RuntimeOverrideStore
 from app.database.manager import db
 from app.domain.agent_role import AgentRole
@@ -56,6 +57,10 @@ async def send_message(
     conversation = db.conversations.get_conversation(conversation_id)
     if conversation is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
+
+    snapshot = readiness_snapshot()
+    if not snapshot.is_ready:
+        raise HTTPException(status_code=503, detail=format_http_detail(snapshot))
 
     inbound_message = Message(role="user", content=user_message.content)
     db.conversations.save_message(conversation_id, inbound_message)
