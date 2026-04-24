@@ -96,21 +96,23 @@ class IntakeService:
 
     def _build_follow_up_question(self, slot: str, preferences: VisitPreferences) -> str:
         question = self.question_map.get(slot, f"Can you clarify {slot.replace('_', ' ')}?")
-        known_context = []
-        if preferences.city_or_area:
-            known_context.append(f"area: {preferences.city_or_area}")
-        if preferences.interests:
-            known_context.append(f"interests: {', '.join(preferences.interests)}")
-        if preferences.budget:
-            minimum = preferences.budget.min_amount
-            maximum = preferences.budget.max_amount
-            known_context.append(f"budget: {minimum}-{maximum} {preferences.budget.currency}")
-        if not known_context:
-            return question
-        return f"I've normalized {'; '.join(known_context)}. {question}"
+        if self._any_preference_populated(preferences):
+            return f"Got it. {question}"
+        return question
+
+    @staticmethod
+    def _any_preference_populated(preferences: VisitPreferences) -> bool:
+        return bool(
+            preferences.city_or_area
+            or preferences.interests
+            or preferences.dayparts
+            or preferences.budget
+            or preferences.age
+            or preferences.party_type
+        )
 
     def _build_handoff_confirmation(self, specialist_brief: str) -> str:
-        return f"I have enough to hand this off. Specialist brief: {specialist_brief}"
+        return "Got it, putting together some options."
 
     def _build_specialist_brief(self, preferences: VisitPreferences, requirements: list[RequirementEntity]) -> str:
         requirement_labels = ", ".join(

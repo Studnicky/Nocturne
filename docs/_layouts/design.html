@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page.title }} · Nocturne</title>
+  <meta name="description" content="{{ page.description }}">
+  <link rel="stylesheet" href="{{ '/assets/site.css' | relative_url }}">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar"><div class="sidebar-inner" id="sidebar-placeholder"></div></aside>
+    <main class="main">
+      <div class="intro">
+        <h2>{{ page.heading }}</h2>
+        {% if page.lede %}<p>{{ page.lede }}</p>{% endif %}
+      </div>
+
+      {{ content }}
+
+      <footer>
+        <p><strong>Footnote.</strong> These notes are a peer-review product with AI. Gemini and Codex handled exploration and tradeoff work, Claude did drafting and pushback. Direction and shape are mine.</p>
+        <p>The system they describe wasn't built from scratch for this code test. It started as city-exploration, a personal hobby project I've been working on since October 2025 in Next.js/TypeScript (same domain, same graph-based preference filtering, same semantic web underpinnings). For this walkthrough I rewrote the core in Python, swapped the custom orchestration for LangGraph, and assembled Nocturne as the demo. Patterns from synoma (my Node.js LLM router) and the cool ideas graveyard that is my backup hard drive carry through.</p>
+      </footer>
+    </main>
+  </div>
+
+  <script src="{{ '/assets/sidebar.js' | relative_url }}"></script>
+  <script>
+    initSidebar({{ page.toc | default: '[]' | jsonify }}, '{{ page.active_page }}');
+  </script>
+</body>
+</html>

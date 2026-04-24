@@ -148,7 +148,7 @@ def test_full_pipeline_with_stubbed_llm_produces_qualified_proposal() -> None:
     assert after_intake.handoff.ready is True, "intake must flip handoff after full extraction"
     assert after_intake.preferences.city_or_area == "SoHo"
     assert after_intake.preferences.budget.max_amount == 75
-    assert "hand this off" in intake_response.lower()
+    assert "putting together" in intake_response.lower()
 
     final_state, proposal_text = specialist.execute(after_intake, "pipeline-e2e")
     assert final_state.proposal_summary is not None
