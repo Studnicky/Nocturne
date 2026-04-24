@@ -21,13 +21,13 @@ SSE. It runs over plain HTTP, goes one way (server to client), reconnects automa
 
 WebSocket isn't worth it here. We'd get bidirectional framing, custom reconnect logic, and sticky-session headaches for no real win, because the client has nothing to send mid-stream on a turn-based conversation. If push-to-talk cancel or mid-turn control ever becomes a feature, we add WebSocket for that specific channel. We don't replace SSE with it.
 
-On the producer side, LangGraph already exposes `astream_events`, which emits typed events (`on_llm_new_token`, `on_chain_start`, `on_chain_end`, `on_tool_start`, `on_tool_end`) across every provider adapter. Those events go onto a bounded async queue, the SSE handler reads from the queue, framed events go to the client. The adapter pattern is the same one I already built in synoma (my Node.js LLM router), which normalizes each provider's streaming envelope into a single `{content, delta, finishReason}` shape. LangGraph does the normalization here, SSE does the transport.
+On the producer side, LangGraph already exposes `astream_events`, which emits typed events (`on_llm_new_token`, `on_chain_start`, `on_chain_end`, `on_tool_start`, `on_tool_end`) across every provider adapter. Those events go onto a bounded async queue, the SSE handler reads from the queue, framed events go to the client. The adapter pattern is the same one I already built in the pre-existing nodejs scaffold, synoma, which normalizes each provider's streaming envelope into a single `{content, delta, finishReason}` shape. LangGraph does the normalization here, SSE does the transport.
 
 ## Q2. How would you buffer tokens into sentence-level chunks for a downstream consumer (e.g., a TTS engine)? {#q2}
 
 Streaming is an output-side concern. Input is delimited by the user hitting Send, and that's it. The useful delimiters on the output side come from the producer:
 
-- End of stream. LangGraph's `on_chain_end`, same as synoma's `finishReason: "stop"`. Always force-flush, whatever's in the buffer is the tail of what's being said.
+- End of stream. LangGraph's `on_chain_end`, the same signal the scaffold surfaces as `finishReason: "stop"`. Always force-flush, whatever's in the buffer is the tail of what's being said.
 - Agent handoff. `concierge_intake` finishes, `specialist_plan` starts. Clean break, flush what intake said, start a new chunk for the specialist.
 - Tool boundary. A scout subgraph starts or finishes. Semantics change across the boundary, don't merge.
 

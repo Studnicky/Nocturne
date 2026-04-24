@@ -18,9 +18,20 @@
 
       {{ content }}
 
+      <nav class="design-nav">
+        {% assign current = page.active_page %}
+        <a href="{{ '/streaming.html' | relative_url }}" class="{% if current == 'streaming.html' %}active{% endif %}">§A · Streaming</a>
+        <a href="{{ '/quality.html' | relative_url }}" class="{% if current == 'quality.html' %}active{% endif %}">§B · Quality</a>
+        <a href="{{ '/scaling.html' | relative_url }}" class="{% if current == 'scaling.html' %}active{% endif %}">§C · Scaling</a>
+        <a href="{{ '/cost.html' | relative_url }}" class="{% if current == 'cost.html' %}active{% endif %}">§D · Cost</a>
+        <a href="{{ '/' | relative_url }}">Overview</a>
+        <a href="{{ '/architecture.html' | relative_url }}">Architecture</a>
+        <a href="{{ '/roadmap.html' | relative_url }}">Roadmap</a>
+      </nav>
+
       <footer>
         <p><strong>Footnote.</strong> These notes are a peer-review product with AI. Gemini and Codex handled exploration and tradeoff work, Claude did drafting and pushback. Direction and shape are mine.</p>
-        <p>The system they describe wasn't built from scratch for this code test. It started as city-exploration, a personal hobby project I've been working on since October 2025 in Next.js/TypeScript (same domain, same graph-based preference filtering, same semantic web underpinnings). For this walkthrough I rewrote the core in Python, swapped the custom orchestration for LangGraph, and assembled Nocturne as the demo. Patterns from synoma (my Node.js LLM router) and the cool ideas graveyard that is my backup hard drive carry through.</p>
+        <p>The system they describe wasn't built from scratch for this demo. It started as city-exploration, a personal hobby project I've been working on since October 2025 in Next.js/TypeScript (same domain, same graph-based preference filtering, same semantic web underpinnings). For this walkthrough I rewrote the core in Python, swapped the custom orchestration for LangGraph, and assembled Nocturne as the demo. Patterns from the pre-existing nodejs scaffold, synoma, and the cool ideas graveyard that is my backup hard drive carry through.</p>
       </footer>
     </main>
   </div>

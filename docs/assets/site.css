@@ -54,21 +54,131 @@ pre code { background: transparent; border: none; padding: 0; color: var(--fg); 
 .intro p { color: var(--fg-soft); margin-bottom: 0.65rem; }
 .intro p:last-child { margin-bottom: 0; }
 
-section { margin: 0 0 2.5rem; scroll-margin-top: 1.5rem; }
+section { margin: 0 0 3rem; scroll-margin-top: 1.5rem; }
 section:last-child { margin-bottom: 0; }
-section h2 { font-size: 1.2rem; font-weight: 600; margin-bottom: 0.75rem; border-bottom: 1px solid var(--border); padding-bottom: 0.4rem; color: var(--fg); letter-spacing: -0.01em; }
-section h3 { font-size: 0.98rem; font-weight: 600; margin: 1.2rem 0 0.4rem; color: var(--fg); }
+section h2 { font-size: 1.35rem; font-weight: 600; margin: 0 0 1rem; border-bottom: 1px solid var(--border); padding-bottom: 0.55rem; color: var(--fg); letter-spacing: -0.01em; line-height: 1.4; }
+section h3 { font-size: 1.02rem; font-weight: 600; margin: 1.75rem 0 0.65rem; color: var(--fg); line-height: 1.4; }
 section p, section li { color: var(--fg-soft); }
-section p { margin-bottom: 0.75rem; }
+section p { margin: 0 0 1.1rem; line-height: 1.7; }
 section p:last-child { margin-bottom: 0; }
 
-section ul { list-style: none; padding: 0; margin: 0.35rem 0 0.85rem; }
-section ul li { padding: 0.15rem 0 0.15rem 1rem; position: relative; }
-section ul li::before { content: "›"; color: var(--accent); position: absolute; left: 0; font-weight: 700; }
+.main > :not(.intro) + section,
+.main section + section { margin-top: 3rem; }
+.main h2 + p, .main h3 + p, .main h3 + ul, .main h3 + ol { margin-top: 0.4rem; }
 
-section ol { padding-left: 1.3rem; margin: 0.35rem 0 0.85rem; }
-section ol li { padding: 0.15rem 0; color: var(--fg-soft); }
+section ul { list-style: none; padding: 0; margin: 0.6rem 0 1.2rem; }
+section ul li { padding: 0.3rem 0 0.3rem 1.1rem; position: relative; line-height: 1.6; }
+section ul li::before { content: "›"; color: var(--accent); position: absolute; left: 0; font-weight: 700; }
+section ul li + li { margin-top: 0.15rem; }
+
+section ol { padding-left: 1.4rem; margin: 0.6rem 0 1.2rem; }
+section ol li { padding: 0.3rem 0; color: var(--fg-soft); line-height: 1.6; }
 section ol li::marker { color: var(--muted); }
+
+section p + ul, section p + ol { margin-top: -0.5rem; }
+section ul + p, section ol + p, section blockquote + p { margin-top: 1rem; }
+
+section pre { margin: 1.1rem 0 1.3rem; }
+
+/* Kramdown renders markdown content as direct children of .main, no <section>
+   wrapper. These rules mirror the <section>-scoped rules above so the design
+   pages rendered from .md get the same spacing and typography. */
+.main > h2 {
+  font-size: 1.35rem;
+  font-weight: 600;
+  margin: 2.5rem 0 1.1rem;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.55rem;
+  color: var(--fg);
+  letter-spacing: -0.01em;
+  line-height: 1.4;
+  scroll-margin-top: 1.5rem;
+}
+.main > h2:first-child, .main > .intro + h2 { margin-top: 1rem; }
+.main > h3 {
+  font-size: 1.02rem;
+  font-weight: 600;
+  margin: 1.9rem 0 0.7rem;
+  color: var(--fg);
+  line-height: 1.4;
+}
+.main > h2 + h3 { margin-top: 1.4rem; }
+.main > p {
+  color: var(--fg-soft);
+  margin: 0 0 1.1rem;
+  line-height: 1.7;
+}
+.main > ul {
+  list-style: none;
+  padding: 0;
+  margin: 0.9rem 0 1.4rem;
+}
+.main > ul > li {
+  color: var(--fg-soft);
+  padding: 0.35rem 0 0.35rem 1.2rem;
+  position: relative;
+  line-height: 1.65;
+}
+.main > ul > li::before {
+  content: "›";
+  color: var(--accent);
+  position: absolute;
+  left: 0;
+  font-weight: 700;
+}
+.main > ul > li + li { margin-top: 0.2rem; }
+.main > ul > li > p { margin: 0.3rem 0; }
+.main > ol {
+  padding-left: 1.6rem;
+  margin: 0.9rem 0 1.4rem;
+}
+.main > ol > li {
+  color: var(--fg-soft);
+  padding: 0.35rem 0 0.35rem 0.25rem;
+  line-height: 1.65;
+}
+.main > ol > li::marker { color: var(--muted); }
+.main > blockquote {
+  border-left: 3px solid var(--accent-dim);
+  padding: 0.65rem 1rem;
+  margin: 1.2rem 0;
+  color: var(--fg-soft);
+  background: var(--card);
+  border-radius: 0 6px 6px 0;
+  font-style: italic;
+  line-height: 1.65;
+}
+.main > pre { margin: 1.2rem 0 1.5rem; }
+.main > p + ul, .main > p + ol { margin-top: -0.3rem; }
+.main > ul + p, .main > ol + p, .main > blockquote + p { margin-top: 1.1rem; }
+
+/* Design-page footer nav: click-through to siblings. */
+.design-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 3rem 0 0;
+  padding: 1.25rem 0;
+  border-top: 1px solid var(--border);
+}
+.design-nav a {
+  font-size: 0.85rem;
+  padding: 0.5rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg-soft);
+  background: var(--card);
+  transition: border-color 120ms, color 120ms;
+}
+.design-nav a:hover {
+  color: var(--accent);
+  border-color: var(--border-hi);
+  text-decoration: none;
+}
+.design-nav a.active {
+  color: var(--accent-soft);
+  border-color: var(--accent-dim);
+}
 
 table { width: 100%; border-collapse: collapse; margin: 0.75rem 0 1.1rem; font-size: 0.86rem; }
 th, td { padding: 0.5rem 0.7rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }

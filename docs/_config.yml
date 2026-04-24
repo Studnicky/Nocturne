@@ -6,7 +6,5 @@ kramdown:
   auto_ids: true
 theme: null
 plugins: []
-exclude:
-  - code-map.cytoscape.json
 include:
   - assets

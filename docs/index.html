@@ -15,13 +15,13 @@
       <div class="intro">
         <h2>Nocturne</h2>
         <p>A two-agent conversational city-visit planner. <code>concierge_intake</code> turns what the user's asking for into a structured preference record, <code>proposal_specialist</code> fans out scout workers, qualifies the evidence through an Oxigraph RDF store behind SPARQL hard filters, and returns ranked proposals with a full PROV-O audit trail.</p>
-        <p>Built as a code-test walkthrough. The surface invests a bit more than strictly needed in the agent handoff, tool pre/post pattern, and observability so it's easy to extend without a rewrite. Design answers live in the four design pages (<a href="streaming.html">§A</a>, <a href="quality.html">§B</a>, <a href="scaling.html">§C</a>, <a href="cost.html">§D</a>); the roadmap is on <a href="roadmap.html">its own page</a>.</p>
+        <p>Built as a demo walkthrough. The surface invests a bit more than strictly needed in the agent handoff, tool pre/post pattern, and observability so it's easy to extend without a rewrite. Design answers live in the four design pages (<a href="streaming.html">§A</a>, <a href="quality.html">§B</a>, <a href="scaling.html">§C</a>, <a href="cost.html">§D</a>); the roadmap is on <a href="roadmap.html">its own page</a>.</p>
       </div>
 
       <section id="at-a-glance">
         <h2>At a glance</h2>
         <div class="grid-3">
-          <div class="card"><h3>Two-agent handoff</h3><p>Intake agent gathers preferences one slot per turn, specialist takes over on <code>handoff.ready</code> and runs in the same turn, no dummy confirmation message.</p></div>
+          <div class="card"><h3>Two-agent handoff</h3><p>Intake extracts whatever the user gave (one slot or several), asks a targeted question for the next missing slot, then hands off in the same turn the last slot fills. No dummy confirmation message.</p></div>
           <div class="card"><h3>Config-driven</h3><p><code>config/agents_config.yaml</code> defines system prompts, behavioural constraints, required slots, routing, worker list. No agent behaviour is hard-coded.</p></div>
           <div class="card"><h3>Pre/post-processed tool</h3><p><code>ScoutQueryBuilder</code> (pre) then search backend then <code>ActivityQualifier</code> (post). Degrades to <code>RetrievalStatus.PARTIAL</code> or <code>FAILED</code> on backend error rather than crashing the turn.</p></div>
           <div class="card"><h3>Per-agent token usage</h3><p>Every LLM call routes through <code>normalize_usage</code> which decodes Anthropic, OpenAI, and Gemini envelope shapes and persists per-agent totals to the triplestore, queryable via <code>GET /conversations/{id}/usage</code>.</p></div>
@@ -121,7 +121,7 @@ curl -X PUT http://localhost:8000/settings \
 
       <section id="sample">
         <h2>Sample interaction</h2>
-        <p>The intake agent gathers one slot per turn. The user isn't required to state full intent up front. The specialist runs in the <em>same turn</em> the final slot is filled.</p>
+        <p>The intake agent extracts whatever slots the current message fills, which might be one or several, then asks a targeted follow-up for the next missing one. The user isn't required to state full intent up front. The specialist runs in the <em>same turn</em> the last required slot gets filled.</p>
 <pre><code>$ curl -s -X POST http://localhost:8000/conversations | jq -r .id
 3e2f6954-3906-4d7f-8b28-e78b5dc7b7af
 
@@ -167,7 +167,7 @@ pytest -m live_llm</code></pre>
 
       <section id="future">
         <h2>What's next</h2>
-        <p>Code-test submission scope, but the architecture is shaped to extend. Full roadmap is on the <a href="roadmap.html">Roadmap page</a>, highlights:</p>
+        <p>Demo scope, but the architecture is shaped to extend. Full roadmap is on the <a href="roadmap.html">Roadmap page</a>, highlights:</p>
         <div class="grid-2">
           <div class="card"><h3>Saved preferences and profiles</h3><p>Per-user preference graph so returning users skip intake for dietary, accessibility, and mobility asks.</p></div>
           <div class="card"><h3>Multi-day trip planning</h3><p>Itinerary node above the specialist, plans across days with travel-time constraints and hotel anchors.</p></div>
@@ -178,10 +178,20 @@ pytest -m live_llm</code></pre>
         </div>
       </section>
 
+      <nav class="design-nav">
+        <a href="streaming.html">§A · Streaming</a>
+        <a href="quality.html">§B · Quality</a>
+        <a href="scaling.html">§C · Scaling</a>
+        <a href="cost.html">§D · Cost</a>
+        <a href="index.html" class="active">Overview</a>
+        <a href="architecture.html">Architecture</a>
+        <a href="roadmap.html">Roadmap</a>
+        <a href="code-map.html">Code map</a>
+      </nav>
+
       <footer>
-        <p>Nocturne is a code-test submission. Built on LangGraph, Oxigraph, FastAPI, pyoxigraph.</p>
-        <p><a href="architecture.html">Architecture</a> · <a href="streaming.html">§A</a> · <a href="quality.html">§B</a> · <a href="scaling.html">§C</a> · <a href="cost.html">§D</a> · <a href="roadmap.html">Roadmap</a> · <a href="code-map.html">Code map</a> · <a href="https://github.com/Studnicky/Nocturne">GitHub</a></p>
-        <p style="margin-top:1rem;"><em>Not built from scratch for this code test. Started as city-exploration, a personal hobby project I've been working on since October 2025 in Next.js/TypeScript (same domain, same graph-based preference filtering, same semantic web underpinnings). For this walkthrough I rewrote the core in Python, swapped the custom orchestration for LangGraph, and assembled Nocturne as the demo. Patterns from synoma (my Node.js LLM router) and the cool ideas graveyard that is my backup hard drive carry through. These docs are a peer-review product with AI (Gemini and Codex for exploration and tradeoffs, Claude for drafting and pushback), directed and shaped by me.</em></p>
+        <p>Nocturne is a demo project. Built on LangGraph, Oxigraph, FastAPI, pyoxigraph. <a href="https://github.com/Studnicky/Nocturne">Source on GitHub</a>.</p>
+        <p style="margin-top:1rem;"><em>Not built from scratch for this demo. Started as city-exploration, a personal hobby project I've been working on since October 2025 in Next.js/TypeScript (same domain, same graph-based preference filtering, same semantic web underpinnings). For this walkthrough I rewrote the core in Python, swapped the custom orchestration for LangGraph, and assembled Nocturne as the demo. Patterns from the pre-existing nodejs scaffold, synoma, and the cool ideas graveyard that is my backup hard drive carry through. These docs are a peer-review product with AI (Gemini and Codex for exploration and tradeoffs, Claude for drafting and pushback), directed and shaped by me.</em></p>
       </footer>
     </main>
   </div>

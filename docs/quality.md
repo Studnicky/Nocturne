@@ -19,15 +19,15 @@ toc:
 
 Four independent signals, each meaningful on its own, plus a rolled-up score on top. They catch different kinds of failure, so no single signal can look fine while the system is actually broken.
 
-### Did the proposals match the ask?
+### Proposal-to-ask match
 
-Three ways to check it:
+Three ways to check whether the returned proposals actually matched what the user asked for:
 
 - **Re-run the filters.** The specialist claims to have applied hard filters (only this city, only in the date range, only under this budget, nothing the user excluded). After the conversation, the evaluator re-runs those same filter queries against the proposals. Any activity that should've been filtered out but wasn't is a bug, not a quality dip, count those as bugs.
 - **Were the activities on-topic?** "User asked for galleries and quiet dinners, did we return galleries and quiet dinners?" This is the subjective one, a judge model reads the preferences and the proposals and rates how well they line up.
 - **Are the activities actually in the sources we cited?** Each proposed activity carries a list of source documents. The evaluator checks whether the venue name (or its URL-friendly version, like "the-standard-high-line") actually shows up in those sources. If it's a direct string match, done. If the source paraphrases, judge model decides.
 
-### How efficient was the back-and-forth?
+### Intake-to-handoff efficiency
 
 Turn count on its own is a bad signal. A rich ask ("anniversary dinner, vegetarian partner, one of us has a knee injury, $200 budget") legitimately takes more turns than a simple one. Punishing turn count trains the intake agent to stop asking clarifying questions.
 
@@ -37,13 +37,13 @@ Fix is to group sessions by how complex the ask was (simple, medium, rich) based
 
 Raw dollar cost on its own pulls scoring the wrong way, because cheap conversations are often the worst ones: we skipped scouts, skipped judge calls, used less context. The useful version is cost divided by results: dollars spent divided by how many activities made it through all the filters, or quality score divided by dollars spent. Raw cost above a threshold still matters, just as an alert ("this conversation was weirdly expensive, someone look"), not as a score that drags the aggregate down.
 
-### What the user told us
+### Direct feedback from the user
 
 Thumbs up and thumbs down per activity and per session. And more useful (because there's more of it, and it's less biased toward complaints), implicit signals: did they tap through to the map, click the reservation link, copy the address, add it to their calendar, linger on the proposal card.
 
 Thumbs are noisy. A single thumbs-up on a brand-new venue shouldn't suddenly make it the top recommendation. Treat each thumb as weak evidence: each vote nudges that activity's score by a small, known amount. Many votes in the same direction add up, one vote doesn't. And never look at the raw thumbs-up percentage without slicing the data, by whether the user finished the conversation or bailed, by logged in or anonymous, by which scout actually produced each proposal. Raw rates lie. Sliced rates tell the truth.
 
-### Two more that don't fit cleanly into the four above but are too important to leave out
+### Two additional signals that don't fit the four above
 
 **Did refinements actually work?** When the user says "make it cheaper" mid-conversation, intake turns that into a structured change ("lower the budget"). The next round of proposals gets checked against the previous round on exactly that dimension: did average price actually drop? When the user says "drop the galleries", did galleries actually disappear from the next round? Pure before-and-after math on the thing the user asked to change. No judge needed for most axes. It's the most reliable signal we can compute because it directly measures whether the system listened.
 
@@ -63,7 +63,7 @@ Re-running the hard filters. Counting turns and normalizing by complexity group.
 
 Whether activities match the stated preferences ("galleries and quiet dinners", did we return things that feel like that). Whether paraphrased content in a source document actually supports the claim a proposal is making. These need judgment, not counting.
 
-### What the user told us directly
+### Direct user feedback
 
 Thumbs and engagement clicks. Not an LLM, not a rule, the user is the evaluator, we just record and weight.
 
