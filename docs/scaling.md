@@ -23,9 +23,11 @@ toc:
 
 The demo pattern with more scouts. Config evolution is purely additive, new rows in `workers`, same shape. This is the cheapest expansion, and most of what follows applies to it.
 
-### Interpretation B: many specialists in a hierarchical tree
+### Interpretation B: many specialists, each owning a deterministic task list
 
-Top-level supervisor routes to sub-supervisors, each of which routes to its own workers. Same config file, but each agent entry gains a `role` field (supervisor or worker) and supervisors gain a `manages` list naming the agents beneath them. Capability labels roll up, a supervisor advertises the union of what its workers handle. Depth is capped so the tree can't nest forever.
+The real question here isn't "how clever can the router be", it's "how many distinct tasks are we expanding to cover?" We don't need an LLM supervisor picking among specialists at runtime, we have LangGraph's DAG primitives, fan-out is deterministic, gated, and testable. Each specialist declares a bounded list of task types it handles, the DAG dispatches by that list, the gating (hard filters, handoff readiness) stays on the graph edges where it's explicit and auditable.
+
+Config-wise: each agent entry gains a `role` (supervisor or worker) and an explicit `handles` list of task type identifiers (not capability blurbs, actual enumerated task names). Supervisors gain a `manages` list naming the worker agents beneath them. A task arrives, a deterministic lookup finds the right worker, the DAG fans out with the same `Send[]` primitive already in the demo. No per-turn LLM decision to debug when routing misfires.
 
 ### Interpretation C: many separate products sharing a runtime
 
@@ -117,10 +119,20 @@ Three categories: things that already scale fine, things that need a component s
 - **Rate limiting per (tenant, agent) pair.** A runaway loop in one agent shouldn't saturate the provider rate limit and block every other tenant. A rate limiter that tracks requests per second for each (tenant, agent) pair, stored in Redis so it's shared across server instances.
 - **Shadow mode.** Run a new agent alongside the chosen one, log both results, deliver only the chosen one to the user. Safe way to collect data on a new agent before giving it real traffic.
 - **Canary rollout.** Config-driven, "send 5% of requests to the new version". Standard deployment pattern, just needs to be wired into the router.
-- **Cross-vendor judge panel for quality scoring.** Covered in §B.
+- **Cross-vendor judge panel for quality scoring.** Covered in [§B]({{ '/quality.html#q2' | relative_url }}).
 - **Multi-tenant graph isolation.** Every SPARQL query gets a tenant filter, every node in the graph carries a tenant identifier. Straightforward to design for, harder to retrofit.
 - **Agent lifecycle management.** CRUD on agents, add, remove, disable, migrate across schema versions. Today this is "edit YAML, restart". Production wants an admin API with audit trail and rollback.
 - **Hierarchical supervisors.** At 20 agents a flat supervisor gets slow and noisy. Break into sub-teams by domain (venue, event, lodging, transport), top-level supervisor routes to a sub-supervisor, which routes to a worker. Two hops per request, but each hop picks from 3-5 candidates instead of 20.
 - **Per-agent observability.** At 20 agents there's no single useful system dashboard. Each agent gets its own error budget (how often it's allowed to fail before the alert fires), its own cost ceiling, its own latency histogram, its own page-the-team-that-owns-it logic.
 - **Tests that scale.** Three new kinds. Contract tests, does agent A's output satisfy the schema agent B reads from? Domain canary conversations, known-good end-to-end scenarios per domain, re-scored on every change. Golden-output diffs, when a prompt changes, show what the structured output difference is before merging.
 - **Ontology versioning.** RDF vocabulary will evolve (renames, new required fields). Old conversations have to keep working. Each conversation (or its graph subset) gets tagged with the schema version it was written under. Gateway/load balancer inspects that tag at the edge and routes the request to a service instance running the matching ontology version, blue/green style. New service versions ship as new instances alongside the old ones, not on top of them. Old instances stay running until their conversations drain or get migrated. New code never carries read-shims for legacy shapes, the old code is still running, handling old shapes on its own.
+
+### Infrastructure-level scaling decisions
+
+Separate from the app-level work, a set of platform calls has to get made before the system can handle real throughput without the infra exploding or cost drifting.
+
+- **Event bus with a mutex around shared mutable state.** A torus-flow topology (requests fan out to workers, partial results fan back through a broker, final consolidation happens on the way out) lets us scale writers independently from readers. Anything that mutates cross-request state (per-tenant overrides, ontology version tags, pricing-registry snapshots) goes through a mutex, either a distributed lock in the kv store or a single-writer actor per key.
+- **State in Redis / kv cache, not in Python process memory.** Runtime overrides, orchestrator cache, rate-limiter buckets, session lineage all move to a shared kv layer. Gives us horizontal scaling for free (any instance can serve any request), and gives ops a single surface to flush or inspect when something's off.
+- **FIFO dispatch ordering per-tenant and per-conversation.** Stream-driven throughput without ordering guarantees produces race conditions where turn N+1 can clobber turn N's state. Each tenant and each conversation gets its own partition key on the broker (Kafka keyed partitions, Redis Streams consumer groups with stream-per-conversation), so within that partition, dispatch is strictly FIFO. Cross-partition, parallelism is unbounded.
+- **Provisioned concurrency vs autoscaling, per agent.** Hot-path agents with predictable traffic (the default intake and specialist) get provisioned concurrency, a floor of always-warm workers, so cold starts don't land on user turns. Cold-path agents, long-tail specialists that see traffic once an hour, ride the autoscaler with aggressive scale-to-zero. The config's `slo` block from Q1 is where these targets live, the deployment layer reads them.
+- **Backpressure at the broker, not the web tier.** When downstream scoring or retrieval lags, the fan-in broker is where requests queue and age out, not the FastAPI workers. Keeps the user-facing latency bounded to the broker's age-out policy rather than whatever the slowest scout is doing today.

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Roadmap · Nocturne</title>
-  <meta name="description" content="Where Nocturne goes after the code test. Saved profiles, multi-day itineraries, group trips, calendar imports, hybrid graph+vector retrieval, monetization.">
+  <meta name="description" content="Where Nocturne goes next. Saved profiles, multi-day itineraries, group trips, calendar imports, hybrid graph+vector retrieval, monetization.">
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
@@ -14,15 +14,15 @@
     <main class="main">
       <div class="intro">
         <h2>Roadmap</h2>
-        <p>Nocturne is scoped as a conversation piece. The architecture was chosen to keep the obvious next steps cheap,every item below has a concrete insertion point in the current codebase. This page tracks what comes after the code test, ordered from most tractable to most ambitious.</p>
-        <div class="callout"><strong>Status convention.</strong> <em>Sketched</em>,designed, not built. <em>Prototyped</em>,partial implementation behind a feature flag. <em>Live</em>,shipped behind sensible defaults.</div>
+        <p>Nocturne is scoped as a conversation piece. The architecture was chosen to keep the obvious next steps cheap, every item below has a concrete insertion point in the current codebase. Items ordered from most tractable to most ambitious.</p>
+        <div class="callout"><strong>Status convention.</strong> <em>Sketched</em>: designed, not built. <em>Prototyped</em>: partial implementation behind a feature flag. <em>Live</em>: shipped behind sensible defaults.</div>
       </div>
 
       <section id="preferences">
         <h2>Saved preferences &amp; profiles</h2>
         <p><strong>Status:</strong> sketched.</p>
         <p>Today every conversation starts with a cold <code>TripState</code>. Returning users re-answer the same dietary, accessibility, and mobility questions. The cheap win is a per-user preference graph: persist <code>preferences</code> (minus the trip-specific slots like <code>visit_window</code> and <code>city_or_area</code>) under a <code>:UserProfile</code> node and seed <code>TripState</code> on conversation creation if a <code>user_id</code> is present. The intake LLM then asks the user to confirm the seeded profile rather than re-ask from scratch.</p>
-        <p>This lands as: a new <code>POST /users/{id}/profile</code> endpoint + SPARQL query on conversation creation + a single new intake branch ("I have your previous profile: X, Y, Z,still accurate?"). No changes to the DAG.</p>
+        <p>This lands as: a new <code>POST /users/{id}/profile</code> endpoint + SPARQL query on conversation creation + a single new intake branch ("I have your previous profile: X, Y, Z, still accurate?"). No changes to the DAG.</p>
       </section>
 
       <section id="sources">
@@ -33,9 +33,9 @@
           <li><strong>Ticketmaster / Eventbrite / Dice</strong> for dated live events. Structured APIs,a dedicated scout subgraph with <code>build_query</code> doing date-window math and <code>qualify</code> mapping straight to <code>Activity</code> without an LLM pass.</li>
           <li><strong>OpenTable / Resy</strong> for reservation availability. Requires a pre-processor that converts <code>party_type</code> + <code>visit_window</code> into seat-search requests; post-processor extracts open windows.</li>
           <li><strong>Google Places / Foursquare</strong> for baseline venue catalog + operating hours, used as enrichment for LLM-scraped proposals so we can enforce <code>:openAt</code> SPARQL gates.</li>
-          <li><strong>City open-data portals</strong> (NYC, SF, LA museum / park / event feeds). Low volume, high trust,good for the family-friendly and accessibility gates.</li>
+          <li><strong>City open-data portals</strong> (NYC, SF, LA museum / park / event feeds). Low volume, high trust, good for the family-friendly and accessibility gates.</li>
         </ul>
-        <p>The bottleneck is <strong>normalization</strong>. Every source reports dates, addresses, price bands, and tags differently. A dedicated <code>NormalizationService</code> between fetch and qualify,schema-driven, per-source adapters,keeps the LLM-qualifier work low-stakes and makes the qualifier's job "enrich + tag" rather than "parse".</p>
+        <p>The bottleneck is <strong>normalization</strong>. Every source reports dates, addresses, price bands, and tags differently. A dedicated <code>NormalizationService</code> between fetch and qualify (schema-driven, per-source adapters) keeps the LLM-qualifier work low-stakes and makes the qualifier's job "enrich + tag" rather than "parse".</p>
       </section>
 
       <section id="scraping">
@@ -48,28 +48,28 @@
       <section id="partnerships">
         <h2>Local partnerships</h2>
         <p><strong>Status:</strong> sketched.</p>
-        <p>Sourcing has a ceiling set by public data. Direct partnerships unblock it: a restaurant group hands us a feed of their tasting-menu availability; a venue group shares their drink-list; a hotel chain surfaces in-house activities for their guests. Mechanically these are just another <code>SearchBackend</code>,the backend interface is narrow, so "your partner's JSON API" slots in next to DDG and Anthropic native search.</p>
+        <p>Sourcing has a ceiling set by public data. Direct partnerships unblock it: a restaurant group hands us a feed of their tasting-menu availability; a venue group shares their drink-list; a hotel chain surfaces in-house activities for their guests. Mechanically these are just another <code>SearchBackend</code>, the backend interface is narrow, so "your partner's JSON API" slots in next to DDG and Anthropic native search.</p>
         <p>Business-side: partner tier in the pricing registry, <code>:sponsoredBy</code> triple on activities so we can disclose the relationship on the proposal, opt-out at the user level.</p>
       </section>
 
       <section id="calendar">
         <h2>Calendar imports</h2>
         <p><strong>Status:</strong> sketched.</p>
-        <p>"What times of day do you want ideas for?" is a question the traveller's calendar can answer. An OAuth-gated calendar import (Google Calendar, Apple Calendar via CalDAV, Outlook) reads the trip dates from <code>visit_window</code>, subtracts booked windows, and seeds <code>dayparts</code> automatically,intake then asks only for confirmation. The ND-JSON audit log captures <em>why</em> windows were recommended so the traveller can see which meeting is blocking a 7pm slot.</p>
+        <p>"What times of day do you want ideas for?" is a question the traveller's calendar can answer. An OAuth-gated calendar import (Google Calendar, Apple Calendar via CalDAV, Outlook) reads the trip dates from <code>visit_window</code>, subtracts booked windows, and seeds <code>dayparts</code> automatically, intake then asks only for confirmation. The ND-JSON audit log captures <em>why</em> windows were recommended so the traveller can see which meeting is blocking a 7pm slot.</p>
         <p>Implementation: <code>POST /users/{id}/calendar/link</code> OAuth flow → encrypted refresh-token store (outside the triplestore) → one new intake preprocessor that gates <code>dayparts</code>.</p>
       </section>
 
       <section id="advertising">
         <h2>Sponsored &amp; promoted placements</h2>
         <p><strong>Status:</strong> sketched.</p>
-        <p>The core ranking is user-centered: activities that survive the SPARQL gates, ranked by qualifier-scored relevance. Advertising belongs as a distinct and disclosed tier: partner-sourced activities get a <code>:sponsorshipTier</code> triple and a ranking bonus <em>only after</em> they pass the same hard gates. Every sponsored proposal includes an explicit disclosure line and a per-user toggle to exclude sponsored content entirely,the product lives or dies on trust.</p>
+        <p>The core ranking is user-centered: activities that survive the SPARQL gates, ranked by qualifier-scored relevance. Advertising belongs as a distinct and disclosed tier: partner-sourced activities get a <code>:sponsorshipTier</code> triple and a ranking bonus <em>only after</em> they pass the same hard gates. Every sponsored proposal includes an explicit disclosure line and a per-user toggle to exclude sponsored content entirely, the product lives or dies on trust.</p>
         <p>Measurement: attribute conversions through the existing <code>X-Request-Id</code> trail; keep the provenance separate from the pricing ledger so neither an audit nor a billing reconciliation needs to read both to answer either question.</p>
       </section>
 
       <section id="hybrid-retrieval">
         <h2>Graph + vector similarity suggestions</h2>
         <p><strong>Status:</strong> sketched.</p>
-        <p>SPARQL hard gates are great at <em>no, this violates a constraint</em>. They are bad at <em>you liked X, here's something like it</em>. The natural next retrieval tier is vector similarity over venue and activity embeddings,a pgvector store or Qdrant, one embedding per activity, one per user-expressed interest. The online path goes: SPARQL gate filters the candidate pool → vector similarity ranks within it → qualifier scores rerank the top N.</p>
+        <p>SPARQL hard gates are great at <em>no, this violates a constraint</em>. They are bad at <em>you liked X, here's something like it</em>. The natural next retrieval tier is vector similarity over venue and activity embeddings (a pgvector store or Qdrant, one embedding per activity, one per user-expressed interest). The online path goes: SPARQL gate filters the candidate pool → vector similarity ranks within it → qualifier scores rerank the top N.</p>
         <p>The interesting choice is <em>what to embed</em>. Raw page text is noisy; the qualifier's structured <code>Activity.description</code> + <code>tags</code> is dense. Embedding the qualifier output keeps the store small and the similarity meaningful. Hybrid retrieval also gives the refinement loop new leverage: "more like the first one" becomes a k-NN over the selected activity's vector rather than a prompt re-dispatch.</p>
       </section>
 
@@ -82,13 +82,13 @@
           <li><strong>Canonicalizer tier</strong>:address → <code>(lat, lon, neighborhood_iri)</code> via geocoding cache; price string → <code>(amount, currency)</code>; date string → <code>xsd:date</code> range; venue name → <code>:Venue</code> IRI keyed on known chains so "Momofuku Noodle Bar" and "Momofuku" collapse to one node.</li>
           <li><strong>Tag ontology</strong>:controlled vocabulary for <code>Activity.tags</code> instead of free-form LLM output, so SPARQL gates and vector similarity line up.</li>
         </ul>
-        <p>Every one of these reduces LLM spend on the hot path and makes the triplestore do more work,which is a win, because the store is deterministic and the LLM is not.</p>
+        <p>Every one of these reduces LLM spend on the hot path and makes the triplestore do more work, which is a win, because the store is deterministic and the LLM is not.</p>
       </section>
 
       <section id="multi-user">
         <h2>Multi-user / shared trips</h2>
         <p><strong>Status:</strong> sketched.</p>
-        <p>Planning a night out with friends is the actual use case and is <em>not</em> a 1:N broadcast of the single-user flow. A shared <code>TripState</code> intersects preferences across members: the union of <code>hard_excludes</code>, the tightest <code>budget</code> bucket, the conjunction of mobility constraints, the disjunction of interests. Conflicts are surfaced, not masked,if Alex is vegan and Jordan picked steakhouse, the agent says so rather than silently filtering.</p>
+        <p>Planning a night out with friends is the actual use case and is <em>not</em> a 1:N broadcast of the single-user flow. A shared <code>TripState</code> intersects preferences across members: the union of <code>hard_excludes</code>, the tightest <code>budget</code> bucket, the conjunction of mobility constraints, the disjunction of interests. Conflicts are surfaced, not masked. If Alex is vegan and Jordan picked steakhouse, the agent says so rather than silently filtering.</p>
         <p>Mechanics: <code>:GroupTrip</code> node with <code>:hasMember</code> edges to <code>:UserProfile</code> nodes; a <code>ProfileMerger</code> that runs at intake-start if the trip has more than one member; explicit conflict annotations in the <code>ProposalSet</code> so the user sees which member each recommendation works for. Authentication + invite flow are the unglamorous prereqs.</p>
       </section>
 
@@ -105,9 +105,20 @@
         <p>This is a new <code>itinerary_planner</code> node that sits between <code>proposal_specialist</code> and the final response; the specialist becomes a generator of candidates per slot, and the itinerary planner is an optimizer over the candidate grid. Initial version: greedy nearest-neighbor with backtracking. Future version: ILP or CP-SAT when the graph is dense enough to need it.</p>
       </section>
 
+      <nav class="design-nav">
+        <a href="streaming.html">§A · Streaming</a>
+        <a href="quality.html">§B · Quality</a>
+        <a href="scaling.html">§C · Scaling</a>
+        <a href="cost.html">§D · Cost</a>
+        <a href="index.html">Overview</a>
+        <a href="architecture.html">Architecture</a>
+        <a href="roadmap.html" class="active">Roadmap</a>
+        <a href="code-map.html">Code map</a>
+      </nav>
+
       <footer>
-        <p>Everything above has an insertion point in the current codebase. None of it requires a redesign,which is the whole point of investing in the agent-handoff, pre/post-processing, SPARQL, and PROV-O surfaces early.</p>
-        <p><a href="index.html">Overview</a> · <a href="architecture.html">Architecture</a> · <a href="streaming.html">§A</a> · <a href="quality.html">§B</a> · <a href="scaling.html">§C</a> · <a href="cost.html">§D</a> · <a href="code-map.html">Code map</a> · <a href="https://github.com/Studnicky/Nocturne">GitHub</a></p>
+        <p>Everything above has an insertion point in the current codebase. None of it requires a redesign, which is the whole point of investing in the agent-handoff, pre/post-processing, SPARQL, and PROV-O surfaces early.</p>
+        <p><a href="https://github.com/Studnicky/Nocturne">Source on GitHub</a></p>
       </footer>
     </main>
   </div>

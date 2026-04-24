@@ -44,7 +44,7 @@ proposal_specialist → END</code></pre>
           <div class="card"><h3>aggregate</h3><p>Writes activities into the triplestore, computes <code>RetrievalStatus</code> (<code>OK</code> / <code>PARTIAL</code> / <code>FAILED</code>), emits the fan-in shape the parent DAG expects.</p></div>
           <div class="card"><h3>scout_as_node</h3><p>Adapter. Translates top-level <code>AgentState</code> into the subgraph's <code>WorkerState</code> pre-invoke and maps the subgraph's final state back post-invoke. Lets the top-level DAG treat each worker as one node even though it's a five-node subgraph underneath.</p></div>
         </div>
-        <p>The pre/post pattern the code-test asks for lives here: <code>build_query</code> transforms LLM-shaped preferences → search-backend request format; <code>qualify</code> transforms raw HTML/search-tool output → clean <code>Activity</code> records. Failure handling is per-node and never silently loses the request, see the status codes on <code>/conversations/{id}</code>.</p>
+        <p>The pre/post-processor pattern lives here: <code>build_query</code> transforms LLM-shaped preferences into search-backend request format; <code>qualify</code> transforms raw HTML/search-tool output into clean <code>Activity</code> records. Failure handling is per-node and never silently loses the request, see the status codes on <code>/conversations/{id}</code>.</p>
       </section>
 
       <section id="sparql-gates">
@@ -124,8 +124,19 @@ proposal_specialist → END</code></pre>
         <p>When no recognized envelope is present we fall back to a whitespace word-count estimate and emit a <code>WARNING</code> log so provider-SDK drift becomes visible in ops rather than silently under-billing. Known blind spots we explicitly surface in docstrings: cache-read input (over-billed at 100%), reasoning/thinking tokens (currently folded into <code>output_tokens</code>).</p>
       </section>
 
+      <nav class="design-nav">
+        <a href="streaming.html">§A · Streaming</a>
+        <a href="quality.html">§B · Quality</a>
+        <a href="scaling.html">§C · Scaling</a>
+        <a href="cost.html">§D · Cost</a>
+        <a href="index.html">Overview</a>
+        <a href="architecture.html" class="active">Architecture</a>
+        <a href="roadmap.html">Roadmap</a>
+        <a href="code-map.html">Code map</a>
+      </nav>
+
       <footer>
-        <p>See also: <a href="streaming.html">§A</a> · <a href="quality.html">§B</a> · <a href="scaling.html">§C</a> · <a href="cost.html">§D</a> · <a href="roadmap.html">Roadmap</a> · <a href="code-map.html">Interactive code map</a> · <a href="https://github.com/Studnicky/Nocturne">GitHub</a></p>
+        <p><a href="https://github.com/Studnicky/Nocturne">Source on GitHub</a> · interactive <a href="code-map.html">code map</a> for the `app/` package.</p>
       </footer>
     </main>
   </div>
