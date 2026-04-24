@@ -179,7 +179,7 @@ The user does **not** dump the full ask in one message. `concierge_intake` asks 
 
 1. **Progressive intake.** Each user turn runs through `RequirementExtractor`, which produces a `VisitPreferences` delta and a `missing_slots` list. If anything required is still missing, intake returns a question aimed at the first missing slot. Required slots today: `city_or_area`, `visit_window`, `dayparts`, `interests`, `budget`, `age`, `party_type`.
 2. **Silent gates during intake.** If the user says they're 17 and lists alcohol-related interests, those interests are stripped and moved to `preferences.hard_excludes` so downstream SPARQL never returns pubs. Nothing is hard-rejected — the planner just quietly filters.
-3. **Handoff.** As soon as `missing_slots == []`, `HandoffState.ready` flips True. The next turn routes to `specialist_plan → scouts → proposal_specialist`.
+3. **Handoff.** As soon as `missing_slots == []`, `HandoffState.ready` flips True and `route_after_intake` routes the **same turn** to `specialist_plan → scouts → proposal_specialist`. The user's slot-completion message and the proposal come back in one round trip — no "hand off is ready" intermediate reply.
 4. **Refinement.** After handoff, any subsequent user message re-enters `concierge_intake`. New preferences merge into the existing `VisitPreferences`. If the merge produces changes (new excludes, different budget, different interests), `specialist_plan` re-runs with a fresh `ingest_batch_id` and the specialist produces an updated proposal set. Cross-batch dedup prevents the same `SourceDocument` being re-ingested.
 5. **Context preserved across the whole flow.** Every turn sees the full `TripState`, the running `RequirementEntity` list (with `requires` / `prefers` / `excludes` relations), and the PROV-O audit chain.
 
@@ -232,32 +232,29 @@ say "turn 5 — age"
 turn "I'm 32."
 #   expected: [concierge_intake] Who are you travelling with? (solo, couple, family...)
 
-# -- 7. User supplies party type — triggers handoff -------------------------
+# -- 7. User supplies party type — completes intake AND runs specialist -----
 #       All required slots are populated now. missing_slots == []. Handoff
-#       flips ready=True. Next user turn dispatches the specialist.
-say "turn 6 — party type (completes intake)"
+#       flips ready=True. The LangGraph `route_after_intake` conditional edge
+#       fires in the SAME turn: specialist_plan dispatches five scouts
+#       (eventbrite.com, tripadvisor.com, timeout.com via DDG + Anthropic
+#       web_search + Gemini grounded search); qualifier normalizes hits into
+#       Activities; SPARQL applies hard gates (date-range, age, budget,
+#       alcohol); specialist ranks and returns the proposal. One round-trip,
+#       no "confirm handoff first" intermediate reply.
+say "turn 6 — completes intake → specialist runs in same turn"
 turn "My partner."
-#   expected: [concierge_intake] I have enough to hand this off. Specialist brief: ...
-
-# -- 8. Ask for the plan ----------------------------------------------------
-#       specialist_plan runs; Send fans out five scouts (eventbrite.com,
-#       tripadvisor.com, timeout.com via DDG + Anthropic web_search +
-#       Gemini grounded search); qualifier normalizes hits into Activities;
-#       SPARQL applies hard gates (date-range, age, budget, alcohol);
-#       specialist ranks and returns the proposal.
-say "turn 7 — specialist plan"
-turn "Give me the plan."
 #   expected: [proposal_specialist] "Here are three evening options in SoHo..."
 
-# -- 9. Mid-conversation refinement -----------------------------------------
-#       User changes the constraint after they've seen results. Intake
-#       merges the new preference in (or records it as a new requirement
-#       entity), then the specialist re-dispatches against the updated gate.
-say "turn 8 — refinement: cheaper"
+# -- 8. Mid-conversation refinement -----------------------------------------
+#       User changes a constraint after seeing results. Intake re-runs (it
+#       ALWAYS runs first in the graph), merges the new preference in (or
+#       records it as an EXCLUDES requirement), then the specialist
+#       re-dispatches against the updated gate with a fresh ingest_batch_id.
+say "turn 7 — refinement: cheaper"
 turn "Those look great but can you keep everything under \$50 per person?"
 #   expected: [proposal_specialist] updated list with cheaper alternatives.
 
-say "turn 9 — refinement: swap a category"
+say "turn 8 — refinement: swap a category"
 turn "Actually drop the galleries, I want live music instead."
 #   expected: [proposal_specialist] updated list reflecting music, not art.
 
@@ -285,7 +282,7 @@ curl -sS -X PUT $BASE/settings \
       }' | jq '.agent_overrides'
 
 # -- 14. Next turn runs against the swapped provider ------------------------
-say "turn 10 — refinement on the swapped specialist"
+say "turn 9 — refinement on the swapped specialist"
 turn "What's open late for dessert after the show?"
 #   expected: [proposal_specialist] now answered by gemini-2.5-flash-lite.
 
@@ -309,12 +306,14 @@ jq -r '[
 
 **What to look for in the output:**
 
-- Turns 1–5 come back with `[concierge_intake]` and a follow-up question targeting the next missing slot. Turn 6 comes back with `[concierge_intake] I have enough to hand this off...`.
-- Turn 7 is the first `[proposal_specialist]` — the DAG ran end-to-end.
-- Turns 8–9 are refinements — still `[proposal_specialist]`, but the content changes based on the new constraint. That's the re-dispatch proving the merged preferences + fresh `ingest_batch_id` path.
-- `usage` shows non-zero `input_tokens`/`output_tokens` per agent.
+- Turns 1–5 come back with `[concierge_intake]` and a follow-up question targeting the next missing slot.
+- Turn 6 fills the last required slot; `route_after_intake` sees `handoff.ready=True` and LangGraph continues straight into `specialist_plan` → scouts → `specialist.finalize` within the same request. Turn 6's reply is the **specialist's** proposal set, tagged `[proposal_specialist]`. There is no intermediate "handoff confirmation" message — the user gets the plan as soon as intake completes.
+- Turns 7–8 are refinements — still `[proposal_specialist]`, but the content changes based on the new constraint. Each refinement gets a fresh `ingest_batch_id` (visible in PROV-O `specialist.plan` annotations). Cross-batch dedup keeps the same `SourceDocument` from being re-ingested by identical URLs.
+- `usage` shows non-zero `input_tokens` / `output_tokens` per agent.
 - `cost.agents[].total_cost_usd` is a small fraction of a dollar.
 - After the swap in step 13, step 14's PROV-O log line shows `nocturne:durationMs` reflecting Gemini latency, not Anthropic's.
+
+The `tests/test_progressive_intake_flow.py` scenario test mirrors this exact flow deterministically using `StubChatModel` / `StubSearchBackend` / `StubPageFetcher` fixtures — runs in under a second and asserts all of the above without spending API credit.
 
 ## Known gaps (intentional for this demo)
 
