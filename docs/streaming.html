@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Streaming architecture (§A) · Nocturne</title>
+  <meta name="description" content="Design notes answering PDF §A: how we'd add real-time streaming, how we'd buffer tokens into sentence-level chunks, and how we'd guarantee chunk ordering.">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar"><div class="sidebar-inner" id="sidebar-placeholder"></div></aside>
+
+    <main class="main">
+      <div class="intro">
+        <h2>Streaming architecture</h2>
+        <p>Design notes answering PDF §A. Three questions, three answers.</p>
+      </div>
+
+      <section id="q1">
+        <h2>Q1. How would you stream tokens from the LLM to the client (WebSocket, SSE, or other)?</h2>
+        <p>SSE. It runs over plain HTTP, goes one way (server to client), reconnects automatically in the browser through <code>EventSource</code>, and matches the wire format most LLM providers already use on their streaming APIs. FastAPI has it out of the box with <code>sse-starlette</code>, which handles the framing, disconnect detection, and the periodic keepalive pings proxies need so they don't time out on long generations.</p>
+        <p>WebSocket isn't worth it here. We'd get bidirectional framing, custom reconnect logic, and sticky-session headaches for no real win, because the client has nothing to send mid-stream on a turn-based conversation. If push-to-talk cancel or mid-turn control ever becomes a feature, we add WebSocket for that specific channel. We don't replace SSE with it.</p>
+        <p>On the producer side, LangGraph already exposes <code>astream_events</code>, which emits typed events (<code>on_llm_new_token</code>, <code>on_chain_start</code>, <code>on_chain_end</code>, <code>on_tool_start</code>, <code>on_tool_end</code>) across every provider adapter. Those events go onto a bounded async queue, the SSE handler reads from the queue, framed events go to the client. The adapter pattern is the same one I already built in <strong>synoma</strong> (my Node.js LLM router), which normalizes each provider's streaming envelope into a single <code>{content, delta, finishReason}</code> shape. LangGraph does the normalization here, SSE does the transport.</p>
+      </section>
+
+      <section id="q2">
+        <h2>Q2. How would you buffer tokens into sentence-level chunks for a downstream consumer (e.g., a TTS engine)?</h2>
+        <p>Streaming is an output-side concern. Input is delimited by the user hitting Send, and that's it. The useful delimiters on the output side come from the producer:</p>
+        <ul>
+          <li>End of stream. LangGraph's <code>on_chain_end</code>, same as synoma's <code>finishReason: "stop"</code>. Always force-flush, whatever's in the buffer is the tail of what's being said.</li>
+          <li>Agent handoff. <code>concierge_intake</code> finishes, <code>specialist_plan</code> starts. Clean break, flush what intake said, start a new chunk for the specialist.</li>
+          <li>Tool boundary. A scout subgraph starts or finishes. Semantics change across the boundary, don't merge.</li>
+        </ul>
+        <p>A consumer that flushes only on those three already produces decent chunks for most turns.</p>
+        <p>The harder case is inside a single agent's output, when one agent streams a multi-sentence paragraph and TTS needs it broken into prosodic units before the paragraph ends. A few strategies worth considering, roughly in order of sophistication:</p>
+        <h3>Fixed-size chunks</h3>
+        <p>Emit every N tokens or M characters. Simplest, cuts mid-word, unusable for TTS, fine only for a progress indicator.</p>
+        <h3>Debounce chunking</h3>
+        <p>LLM token arrival is bursty: short runs of tokens separated by natural pauses the model takes between thoughts. Emit whatever is buffered after X milliseconds of inter-token silence, with a hard ceiling (Y ms) so a never-pausing model doesn't hang the downstream. Two knobs, and it adapts to the model's own cadence without any linguistic work. Breaks on models that never pause.</p>
+        <h3>Regex on punctuation</h3>
+        <p>Flush on <code>.</code> <code>!</code> <code>?</code> newline, with a lookbehind for abbreviations. Cheap and synchronous, wrong on almost anything nontrivial ("Dr. Smith", "Washington, D.C.", URLs, numerals). Fallback only.</p>
+        <h3>NLP-aware sentence detection</h3>
+        <p>A real linguistic tokenizer that knows what a sentence is. A few options:</p>
+        <ul>
+          <li><strong>pySBD</strong>. Rule-based, fast, multi-language, designed for exactly this. Easiest upgrade from regex.</li>
+          <li><strong>spaCy's Doc.sents</strong>. Model-based and accurate, but loads a 50-500MB language model and adds real latency per call. Overkill unless spaCy is already in the stack.</li>
+          <li><strong>NLTK PunktSentenceTokenizer</strong>. Classical, trained on newspaper text, middle weight.</li>
+          <li><strong>syntok</strong>. Rust-backed, fast, good on streaming input.</li>
+        </ul>
+        <p>The realistic production shape is a hybrid: a debounce timer and an NLP detector both watch the buffer, whichever fires first wins, a hard ceiling backstops both, stream-end forces a final flush.</p>
+        <p>Different downstreams want different chunk shapes, so two consumers read off the same token queue with different flush rules. One reads raw tokens for a progress UI, the other reads through the debounce+NLP layer for TTS or captions. They emit different SSE event types (<code>token</code>, <code>chunk</code>, <code>sentence</code>), the client subscribes to whichever it needs. If a slow consumer can't keep up, the slow queue drops oldest and emits a <code>gap</code> event so the client knows it missed content. Producer keeps running, audit log stays complete, only the presentation drops.</p>
+      </section>
+
+      <section id="q3">
+        <h2>Q3. How would you ensure chunks are delivered in strict order?</h2>
+        <p>Every event carries an order number plus a small metadata tuple (producer id, parent event id, whatever else the consumer needs to reconstruct order). The order number goes on the SSE <code>id:</code> field, that's the wire-level sequence. The tuple sits in the event payload.</p>
+        <p><strong>Single producer, single client.</strong> Server keeps a per-connection counter, increments on every event, writes it to <code>id:</code>. Inside one TCP connection this is redundant because TCP is already FIFO, but it matters on reconnect. <code>EventSource</code> automatically sends the last seen sequence back as a <code>Last-Event-ID</code> header, server replays from that sequence forward. A small server-side ring buffer of the last N events per connection supports the replay.</p>
+        <p>If the client was gone long enough that its last-seen sequence has aged out of the ring, server sends a <code>resync</code> event telling the client to re-fetch state via REST instead of continuing the stream. Explicit degradation beats silent data loss.</p>
+        <p><strong>Multiple producers, single client</strong> (the fan-in case, scout subgraphs writing partial results into a merged stream). Each producer's private counter isn't enough, two producers at counter 5 can't agree on which came first. Fix is a shared ordering rule: every producer, when emitting, picks a counter one greater than both its own last value and the highest it's seen from any other producer. The tuple becomes <code>(global_seq, producer_id, local_seq)</code>. Global sequence is what the merger sorts on, producer id breaks ties, local sequence preserves each producer's own causality. The merger sorts by <code>global_seq</code> and writes a dense monotonic integer to the wire <code>id:</code>. Internal tuple never hits the wire.</p>
+        <p>That rule is the minimum needed for our case. Heavier schemes exist, where each producer tracks a list of counters one per peer so it can tell which events were concurrent vs causally related, but those only matter when the consumer needs to tell concurrent from causal, and for a browser streaming tokens that's overkill.</p>
+      </section>
+
+      <footer>
+        <p><strong>Footnote.</strong> These notes are a peer-review product with AI. Gemini and Codex handled exploration and tradeoff work, Claude did drafting and pushback. Direction and shape are mine.</p>
+        <p>The system they describe wasn't built from scratch for this code test. It started as city-exploration, a personal hobby project I've been working on since October 2025 in Next.js/TypeScript (same domain, same graph-based preference filtering, same semantic web underpinnings). For this walkthrough I rewrote the core in Python, swapped the custom orchestration for LangGraph, and assembled Nocturne as the demo. Patterns from synoma (my Node.js LLM router) and from the cool ideas graveyard that is my backup hard drive carry through.</p>
+      </footer>
+    </main>
+  </div>
+
+  <script src="assets/sidebar.js"></script>
+  <script>
+    initSidebar([
+      { href: '#q1', label: 'Q1. Transport' },
+      { href: '#q2', label: 'Q2. Sentence buffering' },
+      { href: '#q3', label: 'Q3. Ordering' }
+    ], 'streaming.html');
+  </script>
+</body>
+</html>

@@ -26,7 +26,7 @@ One-page "built / skipped / deferred" snapshot. Architecture sketch in
 - Token usage captured from provider `response_metadata` (Anthropic, Google,
   OpenAI) with word-count fallback; exposed at `GET /conversations/{id}/usage`.
 - `GET /conversations/{id}/cost` applying the model pricing registry.
-- Hot-swappable `GET`/`PUT`/`DELETE /settings` — per-agent provider/model and
+- Hot-swappable `GET`/`PUT`/`DELETE /settings`, per-agent provider/model and
   key injection without restart.
 - Conversation export/import via `GET`/`POST /conversations/{id}/export.jsonld`.
 - Docker-only deliverable: `docker compose up --build`. No local-venv path.

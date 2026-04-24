@@ -133,7 +133,7 @@ async def get_cost(conversation_id: str) -> ConversationCost:
     """Return USD cost attribution per agent for this conversation.
 
     Pricing is computed from the current orchestrator config + runtime
-    overrides — the *active* (provider, model) rate is applied to every prior
+    overrides, the *active* (provider, model) rate is applied to every prior
     token for that agent. Per-call routing history isn't persisted, so the
     numbers are demo-grade rather than exact billing truth. Unknown
     (provider, model) pairs fall back to a zero rate with a log warning.

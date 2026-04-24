@@ -1,5 +1,5 @@
 title: Nocturne
-description: "Two-agent conversational city-visit planner — LangGraph + Oxigraph + SPARQL hard gates + PROV-O provenance."
+description: "Two-agent conversational city-visit planner. LangGraph, Oxigraph, SPARQL hard gates, PROV-O provenance."
 theme: null
 plugins: []
 exclude:

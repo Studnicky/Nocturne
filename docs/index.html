@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Nocturne — two-agent conversational city-visit planner</title>
-  <meta name="description" content="LangGraph + Oxigraph + SPARQL hard gates. An intake agent normalizes a visit ask; a specialist agent fans out scout subgraphs, qualifies evidence, and returns ranked proposals with full PROV-O provenance.">
+  <title>Nocturne · two-agent conversational city-visit planner</title>
+  <meta name="description" content="LangGraph + Oxigraph + SPARQL hard gates. An intake agent normalizes a visit ask, a specialist agent fans out scout subgraphs, qualifies evidence, and returns ranked proposals with full PROV-O provenance.">
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
@@ -14,19 +14,19 @@
     <main class="main">
       <div class="intro">
         <h2>Nocturne</h2>
-        <p>A two-agent conversational city-visit planner. <code>concierge_intake</code> normalizes what the user is asking for into a structured preference record; <code>proposal_specialist</code> fans out scout workers, qualifies evidence through an Oxigraph RDF store behind SPARQL hard gates, and returns ranked proposals with full PROV-O provenance.</p>
-        <p>Built for a code-test prompt, scoped as a conversation piece — not a product. The surface deliberately over-invests in the agent-handoff, tool pre/post pattern, and observability so it is easy to extend without rewriting. Design decisions live in <a href="design.html">DESIGN.md → rendered</a>; the roadmap lives in <a href="roadmap.html">Roadmap</a>.</p>
+        <p>A two-agent conversational city-visit planner. <code>concierge_intake</code> turns what the user's asking for into a structured preference record, <code>proposal_specialist</code> fans out scout workers, qualifies the evidence through an Oxigraph RDF store behind SPARQL hard filters, and returns ranked proposals with a full PROV-O audit trail.</p>
+        <p>Built as a code-test walkthrough. The surface invests a bit more than strictly needed in the agent handoff, tool pre/post pattern, and observability so it's easy to extend without a rewrite. Design answers live in the four design pages (<a href="streaming.html">§A</a>, <a href="quality.html">§B</a>, <a href="scaling.html">§C</a>, <a href="cost.html">§D</a>); the roadmap is on <a href="roadmap.html">its own page</a>.</p>
       </div>
 
       <section id="at-a-glance">
         <h2>At a glance</h2>
         <div class="grid-3">
-          <div class="card"><h3>Two-agent handoff</h3><p>Intake agent gathers preferences one slot per turn; specialist takes over on <code>handoff.ready</code> and runs in the same turn — no dummy confirmation message.</p></div>
+          <div class="card"><h3>Two-agent handoff</h3><p>Intake agent gathers preferences one slot per turn, specialist takes over on <code>handoff.ready</code> and runs in the same turn, no dummy confirmation message.</p></div>
           <div class="card"><h3>Config-driven</h3><p><code>config/agents_config.yaml</code> defines system prompts, behavioural constraints, required slots, routing, worker list. No agent behaviour is hard-coded.</p></div>
-          <div class="card"><h3>Pre/post-processed tool</h3><p><code>ScoutQueryBuilder</code> (pre) → search backend → <code>ActivityQualifier</code> (post). Degrades to <code>RetrievalStatus.PARTIAL</code> or <code>FAILED</code> on backend error rather than crashing the turn.</p></div>
-          <div class="card"><h3>Per-agent token usage</h3><p>Every LLM call routes through <code>normalize_usage</code> which decodes Anthropic / OpenAI / Gemini envelope shapes and persists per-agent totals to the triplestore, queryable via <code>GET /conversations/{id}/usage</code>.</p></div>
-          <div class="card"><h3>SPARQL hard gates</h3><p>City, date-range, age, budget, family-friendly, accessibility, alcohol filters are enforced as SPARQL <code>FILTER</code> clauses against qualified activities — not as post-hoc prompt hints.</p></div>
-          <div class="card"><h3>Full provenance</h3><p>Every request carries an <code>X-Request-Id</code>; every LLM / tool / DB call emits a PROV-O ND-JSON audit record chained by <code>prov:wasInformedBy</code> so any proposal can be traced back to its source.</p></div>
+          <div class="card"><h3>Pre/post-processed tool</h3><p><code>ScoutQueryBuilder</code> (pre) then search backend then <code>ActivityQualifier</code> (post). Degrades to <code>RetrievalStatus.PARTIAL</code> or <code>FAILED</code> on backend error rather than crashing the turn.</p></div>
+          <div class="card"><h3>Per-agent token usage</h3><p>Every LLM call routes through <code>normalize_usage</code> which decodes Anthropic, OpenAI, and Gemini envelope shapes and persists per-agent totals to the triplestore, queryable via <code>GET /conversations/{id}/usage</code>.</p></div>
+          <div class="card"><h3>SPARQL hard gates</h3><p>City, date-range, age, budget, family-friendly, accessibility, and alcohol filters are enforced as SPARQL <code>FILTER</code> clauses against qualified activities, not as post-hoc prompt hints.</p></div>
+          <div class="card"><h3>Full provenance</h3><p>Every request carries an <code>X-Request-Id</code>. Every LLM, tool, and DB call emits a PROV-O ND-JSON audit record chained by <code>prov:wasInformedBy</code>, so any proposal can be traced back to its source.</p></div>
         </div>
       </section>
 
@@ -37,7 +37,7 @@
 <pre><code>git clone git@github.com:Studnicky/Nocturne.git
 cd Nocturne
 cp .env.example .env
-# edit .env — set AT LEAST ONE of ANTHROPIC_API_KEY / OPENAI_API_KEY / GOOGLE_API_KEY
+# edit .env, set AT LEAST ONE of ANTHROPIC_API_KEY / OPENAI_API_KEY / GOOGLE_API_KEY
 docker compose up --build</code></pre>
         <p>Service binds to <code>http://127.0.0.1:8000</code>. Scalar API explorer: <a href="http://127.0.0.1:8000/docs"><code>/docs</code></a>. OpenAPI spec: <a href="http://127.0.0.1:8000/openapi.json"><code>/openapi.json</code></a>.</p>
 
@@ -49,11 +49,11 @@ cp .env.example .env  # then edit
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000</code></pre>
 
         <h3>3. No-key boot (runtime injection)</h3>
-        <p>Nocturne starts cleanly <strong>without</strong> any provider key and logs a clear startup banner naming the missing env var. You can inject a key via <code>PUT /settings</code> at runtime:</p>
+        <p>Nocturne starts cleanly <strong>without</strong> any provider key and logs a startup banner naming the missing env var. You can inject a key via <code>PUT /settings</code> at runtime:</p>
 <pre><code>curl -X PUT http://localhost:8000/settings \
   -H 'Content-Type: application/json' \
   -d '{"anthropic_api_key":"sk-ant-..."}'</code></pre>
-        <p>Sending a message against an unconfigured provider returns a structured <strong>503</strong> body naming the agent, the provider, the missing env var, and the exact curl line to fix it — see <a href="architecture.html#readiness">Architecture → Readiness</a>.</p>
+        <p>Sending a message against an unconfigured provider returns a structured <strong>503</strong> body naming the agent, the provider, the missing env var, and the exact curl line to fix it. See <a href="architecture.html#readiness">Architecture, Readiness</a>.</p>
       </section>
 
       <section id="env">
@@ -61,10 +61,10 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000</code></pre>
         <table>
           <thead><tr><th>Variable</th><th>Default</th><th>Purpose</th></tr></thead>
           <tbody>
-            <tr><td><code>ANTHROPIC_API_KEY</code></td><td><em>unset</em></td><td>Enables <code>anthropic</code> provider. Also powers the <code>anthropic_web_scout</code> native web-search worker.</td></tr>
-            <tr><td><code>OPENAI_API_KEY</code></td><td><em>unset</em></td><td>Enables <code>openai</code> provider. No native-search scout is wired to OpenAI today.</td></tr>
-            <tr><td><code>GOOGLE_API_KEY</code></td><td><em>unset</em></td><td>Enables <code>gemini</code> provider and the <code>gemini_web_scout</code> grounded-search worker.</td></tr>
-            <tr><td><code>DEFAULT_PROVIDER</code></td><td><code>anthropic</code></td><td>Provider used when an agent's YAML does not override it.</td></tr>
+            <tr><td><code>ANTHROPIC_API_KEY</code></td><td><em>unset</em></td><td>Enables the <code>anthropic</code> provider. Also powers the <code>anthropic_web_scout</code> native web-search worker.</td></tr>
+            <tr><td><code>OPENAI_API_KEY</code></td><td><em>unset</em></td><td>Enables the <code>openai</code> provider. No native-search scout is wired to OpenAI today.</td></tr>
+            <tr><td><code>GOOGLE_API_KEY</code></td><td><em>unset</em></td><td>Enables the <code>gemini</code> provider and the <code>gemini_web_scout</code> grounded-search worker.</td></tr>
+            <tr><td><code>DEFAULT_PROVIDER</code></td><td><code>anthropic</code></td><td>Provider used when an agent's YAML doesn't override it.</td></tr>
             <tr><td><code>MODEL_NAME</code></td><td><code>claude-haiku-4-5</code></td><td>Default model id paired with <code>DEFAULT_PROVIDER</code>.</td></tr>
             <tr><td><code>CONFIG_PATH</code></td><td><code>config/agents_config.yaml</code></td><td>Path to the agent definitions file.</td></tr>
             <tr><td><code>OXIGRAPH_PATH</code></td><td><em>empty (in-memory)</em></td><td>Directory for the on-disk RDF store. <code>docker-compose.yml</code> bind-mounts <code>./oxigraph-data</code>.</td></tr>
@@ -76,7 +76,7 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000</code></pre>
 
       <section id="model-selection">
         <h2>Model selection</h2>
-        <p>Every agent in <code>agents_config.yaml</code> declares its own <code>provider</code> and <code>model</code>. The default both-on-Anthropic profile (<code>claude-haiku-4-5</code>) was chosen after benchmarking against Gemini 2.5 Flash Lite, Claude Sonnet 4.6, and Claude Opus 4.7 — haiku won on cost-per-quality for structured-output intake and schema qualification.</p>
+        <p>Every agent in <code>agents_config.yaml</code> declares its own <code>provider</code> and <code>model</code>. The default both-on-Anthropic profile (<code>claude-haiku-4-5</code>) was chosen after benchmarking against Gemini 2.5 Flash Lite, Claude Sonnet 4.6, and Claude Opus 4.7. Haiku won on cost-per-quality for structured-output intake and schema qualification.</p>
         <p>Swap an agent's provider or model at runtime without a restart:</p>
 <pre><code># intake to OpenAI, specialist stays on Anthropic
 curl -X PUT http://localhost:8000/settings \
@@ -105,15 +105,15 @@ curl -X PUT http://localhost:8000/settings \
         <table>
           <thead><tr><th>Method</th><th>Path</th><th>Description</th></tr></thead>
           <tbody>
-            <tr><td><span class="method post">POST</span></td><td><code>/conversations</code></td><td>Create a conversation; returns its id.</td></tr>
-            <tr><td><span class="method post">POST</span></td><td><code>/conversations/{id}/messages</code></td><td>Send a user turn. Routes through the LangGraph DAG; returns the assistant reply + attributing agent.</td></tr>
+            <tr><td><span class="method post">POST</span></td><td><code>/conversations</code></td><td>Create a conversation, returns its id.</td></tr>
+            <tr><td><span class="method post">POST</span></td><td><code>/conversations/{id}/messages</code></td><td>Send a user turn. Routes through the LangGraph DAG, returns the assistant reply and attributing agent.</td></tr>
             <tr><td><span class="method get">GET</span></td><td><code>/conversations/{id}</code></td><td>Full conversation history, current <code>TripState</code>, per-message agent attribution.</td></tr>
             <tr><td><span class="method get">GET</span></td><td><code>/conversations/{id}/usage</code></td><td>Per-agent input/output token totals. Source of truth for cost attribution.</td></tr>
             <tr><td><span class="method get">GET</span></td><td><code>/conversations/{id}/cost</code></td><td>USD cost attribution per agent using the active (provider, model) rate.</td></tr>
-            <tr><td><span class="method get">GET</span></td><td><code>/conversations/{id}/export.jsonld</code></td><td>JSON-LD export: history + state + requirements + activities + sources + usage in one self-describing document.</td></tr>
-            <tr><td><span class="method post">POST</span></td><td><code>/conversations/{id}/export.jsonld</code></td><td>Re-import a previously exported document, replacing in-place.</td></tr>
+            <tr><td><span class="method get">GET</span></td><td><code>/conversations/{id}/export.jsonld</code></td><td>JSON-LD export: history, state, requirements, activities, sources, usage in one self-describing document.</td></tr>
+            <tr><td><span class="method post">POST</span></td><td><code>/conversations/{id}/export.jsonld</code></td><td>Re-import a previously exported document, replacing in place.</td></tr>
             <tr><td><span class="method get">GET</span></td><td><code>/settings</code></td><td>Current effective settings (resolved config + runtime overrides).</td></tr>
-            <tr><td><span class="method put">PUT</span></td><td><code>/settings</code></td><td>Hot-swap provider / model / key per agent, no restart.</td></tr>
+            <tr><td><span class="method put">PUT</span></td><td><code>/settings</code></td><td>Hot-swap provider, model, or key per agent. No restart.</td></tr>
             <tr><td><span class="method delete">DELETE</span></td><td><code>/settings</code></td><td>Reset runtime overrides to cold-start YAML defaults.</td></tr>
           </tbody>
         </table>
@@ -121,25 +121,25 @@ curl -X PUT http://localhost:8000/settings \
 
       <section id="sample">
         <h2>Sample interaction</h2>
-        <p>The intake agent gathers one slot per turn — the user is not required to state full intent up front. The specialist runs in the <em>same turn</em> the final slot is filled.</p>
+        <p>The intake agent gathers one slot per turn. The user isn't required to state full intent up front. The specialist runs in the <em>same turn</em> the final slot is filled.</p>
 <pre><code>$ curl -s -X POST http://localhost:8000/conversations | jq -r .id
 3e2f6954-3906-4d7f-8b28-e78b5dc7b7af
 
-# turn 1 — city
+# turn 1: city
 $ curl -s http://localhost:8000/conversations/$ID/messages \
     -H 'Content-Type: application/json' \
     -d '{"content":"I am visiting SoHo this weekend."}' | jq -r .content
 I've normalized area: SoHo. What times of day do you want ideas for?
 
-# turns 2–6 fill: dayparts → interests → budget → age → party_type
-# turn 6 ("My partner.") flips handoff.ready; specialist runs same turn
+# turns 2-6 fill: dayparts, interests, budget, age, party_type
+# turn 6 ("My partner.") flips handoff.ready, specialist runs same turn
 ...
 I've put together 5 options:
-1. Mercer Kitchen — ...
-2. The Mercer — ...
+1. Mercer Kitchen, ...
+2. The Mercer, ...
 ...
 
-# refinement — re-dispatches specialist with a fresh ingest_batch_id
+# refinement, re-dispatches specialist with a fresh ingest_batch_id
 $ curl -s http://localhost:8000/conversations/$ID/messages \
     -H 'Content-Type: application/json' \
     -d '{"content":"Keep it under $50."}'</code></pre>
@@ -151,27 +151,39 @@ $ curl -s http://localhost:8000/conversations/$ID/messages \
 <pre><code># unit + integration (47 tests, ~65s)
 pytest -q
 
-# only live-LLM smoke tests (disabled by default; requires real keys)
+# only live-LLM smoke tests (disabled by default, requires real keys)
 pytest -m live_llm</code></pre>
-        <p>Test cohort: handoff trigger, pre/post transform, mocked orchestration, error scenarios, drift coverage for provider usage envelopes, SPARQL gate behavior, readiness 503 shape, deterministic nine-turn scenario.</p>
+        <p>Test cohort: handoff trigger, pre/post transform, mocked orchestration, error scenarios, drift coverage for provider usage envelopes, SPARQL gate behaviour, readiness 503 shape, deterministic nine-turn scenario.</p>
+      </section>
+
+      <section id="design">
+        <h2>Design answers (PDF §§A-D)</h2>
+        <p>Each PDF section gets its own page, written as three direct Q&amp;A answers per section.</p>
+        <div class="grid-2">
+          <div class="card"><h3><a href="streaming.html">§A. Streaming architecture</a></h3><p>Transport (SSE vs WebSocket), sentence-level chunk buffering for TTS, strict ordering on reconnect and fan-in.</p></div>
+          <div class="card"><h3><a href="quality.html">§B. Conversation quality scoring</a></h3><p>Criteria, hybrid LLM and rule-based evaluation, running at scale without blocking the request path.</p></div>
+          <div class="card"><h3><a href="scaling.html">§C. Scaling to many agents</a></h3><p>Config schema evolution across three interpretations, two-stage routing, what breaks and what swaps.</p></div>
+          <div class="card"><h3><a href="cost.html">§D. Cost attribution and billing</a></h3><p>Different models at different price points, accurate per-conversation cost, tenant-level billing dashboards.</p></div>
+        </div>
       </section>
 
       <section id="future">
         <h2>What's next</h2>
-        <p>Nocturne is a code-test submission, but the architecture is deliberately shaped to extend. A full roadmap is on the <a href="roadmap.html">Roadmap page</a>; highlights:</p>
+        <p>Code-test submission scope, but the architecture is shaped to extend. Full roadmap is on the <a href="roadmap.html">Roadmap page</a>, highlights:</p>
         <div class="grid-2">
-          <div class="card"><h3>Saved preferences + profiles</h3><p>Per-user preference graph so returning users skip intake for dietary, accessibility, and mobility asks.</p></div>
-          <div class="card"><h3>Multi-day trip planning</h3><p>Itinerary node above the specialist — plan across days with travel-time constraints and hotel anchors.</p></div>
-          <div class="card"><h3>Multi-user / group trips</h3><p>Intersect preference sets across a group; surface conflicts (vegan + steakhouse) instead of masking them.</p></div>
+          <div class="card"><h3>Saved preferences and profiles</h3><p>Per-user preference graph so returning users skip intake for dietary, accessibility, and mobility asks.</p></div>
+          <div class="card"><h3>Multi-day trip planning</h3><p>Itinerary node above the specialist, plans across days with travel-time constraints and hotel anchors.</p></div>
+          <div class="card"><h3>Multi-user / group trips</h3><p>Intersect preference sets across a group, surface conflicts (vegan + steakhouse) instead of masking them.</p></div>
           <div class="card"><h3>Calendar imports</h3><p>Import a traveller's existing calendar so proposals respect the windows they actually have free.</p></div>
-          <div class="card"><h3>Graph + vector similarity</h3><p>Hybrid retrieval — SPARQL for hard constraints, vector similarity over venue embeddings for "more like this" refinement.</p></div>
+          <div class="card"><h3>Graph + vector similarity</h3><p>Hybrid retrieval, SPARQL for hard constraints and vector similarity over venue embeddings for "more like this" refinement.</p></div>
           <div class="card"><h3>More sources, better ingestion</h3><p>Ticketmaster, Eventbrite, Resy, OpenTable. Normalization passes so every source lands as the same <code>Activity</code> shape.</p></div>
         </div>
       </section>
 
       <footer>
-        <p>Nocturne is a code-test submission. Source under AGPL. Built on LangGraph, Oxigraph, FastAPI, pyoxigraph.</p>
-        <p><a href="architecture.html">Architecture</a> · <a href="design.html">Design</a> · <a href="roadmap.html">Roadmap</a> · <a href="code-map.html">Code map</a> · <a href="https://github.com/Studnicky/Nocturne">GitHub</a></p>
+        <p>Nocturne is a code-test submission. Built on LangGraph, Oxigraph, FastAPI, pyoxigraph.</p>
+        <p><a href="architecture.html">Architecture</a> · <a href="streaming.html">§A</a> · <a href="quality.html">§B</a> · <a href="scaling.html">§C</a> · <a href="cost.html">§D</a> · <a href="roadmap.html">Roadmap</a> · <a href="code-map.html">Code map</a> · <a href="https://github.com/Studnicky/Nocturne">GitHub</a></p>
+        <p style="margin-top:1rem;"><em>Not built from scratch for this code test. Started as city-exploration, a personal hobby project I've been working on since October 2025 in Next.js/TypeScript (same domain, same graph-based preference filtering, same semantic web underpinnings). For this walkthrough I rewrote the core in Python, swapped the custom orchestration for LangGraph, and assembled Nocturne as the demo. Patterns from synoma (my Node.js LLM router) and the cool ideas graveyard that is my backup hard drive carry through. These docs are a peer-review product with AI (Gemini and Codex for exploration and tradeoffs, Claude for drafting and pushback), directed and shaped by me.</em></p>
       </footer>
     </main>
   </div>
@@ -186,7 +198,8 @@ pytest -m live_llm</code></pre>
       { href: '#endpoints',       label: 'Endpoints' },
       { href: '#sample',          label: 'Sample interaction' },
       { href: '#tests',           label: 'Tests' },
-      { href: '#future',          label: 'What’s next' }
+      { href: '#design',          label: 'Design answers' },
+      { href: '#future',          label: "What's next" }
     ], 'index.html');
   </script>
 </body>
