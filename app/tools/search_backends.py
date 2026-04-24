@@ -40,6 +40,11 @@ class AnthropicWebBackend:
 
     Claude invokes the tool internally, returns tool_result blocks containing
     web_search_result items with {url, title}. We map those into WebSearchResult.
+
+    Note: ``site`` is intentionally ignored. Prepending ``site:foo.com`` to a
+    native-tool prompt doesn't meaningfully constrain the search — and it
+    sometimes confuses the model into searching the literal ``site:foo.com``
+    token as a phrase. Configure ``source_sites: []`` for this backend.
     """
 
     DEFAULT_MODEL = "claude-haiku-4-5"
@@ -58,13 +63,14 @@ class AnthropicWebBackend:
             logger.warning("AnthropicWebBackend: no api key — returning empty")
             return []
 
-        constrained_query = f"site:{site} {query}" if site else query
+        # ``site`` is deliberately unused — see class docstring.
+        del site
         try:
             client = Anthropic(api_key=api_key)
             response = client.messages.create(
                 model=self.model,
                 max_tokens=1024,
-                messages=[{"role": "user", "content": f"Search the web for real current events matching: {constrained_query}. Use the web_search tool."}],
+                messages=[{"role": "user", "content": f"Search the web for real current events matching: {query}. Use the web_search tool."}],
                 tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 1}],
             )
         except Exception as error:
@@ -90,7 +96,7 @@ class AnthropicWebBackend:
                         title=title,
                         snippet=title,  # Claude doesn't expose raw snippet — use title; PageFetcher pulls body later
                         url=url,
-                        source_site=urlparse(url).netloc or (site or "web"),
+                        source_site=urlparse(url).netloc or "web",
                     )
                 )
                 if len(results) >= max_results:
@@ -105,6 +111,11 @@ class GeminiWebBackend:
 
     The model answers with citations; we pull the grounding chunks out as our
     search hits.
+
+    Note: ``site`` is intentionally ignored. Native Google Search grounding
+    already resolves relevant hosts; injecting ``site:foo.com`` into the prompt
+    tends to be interpreted as a literal phrase rather than a constraint.
+    Configure ``source_sites: []`` for this backend.
     """
 
     DEFAULT_MODEL = "gemini-2.5-flash"
@@ -121,7 +132,8 @@ class GeminiWebBackend:
             logger.warning("GeminiWebBackend: no api key — returning empty")
             return []
 
-        constrained_query = f"site:{site} {query}" if site else query
+        # ``site`` is deliberately unused — see class docstring.
+        del site
         try:
             from google import genai
             from google.genai import types
@@ -129,7 +141,7 @@ class GeminiWebBackend:
             client = genai.Client(api_key=api_key)
             response = client.models.generate_content(
                 model=self.model,
-                contents=f"Find {max_results} real current web pages matching: {constrained_query}. Use Google Search.",
+                contents=f"Find {max_results} real current web pages matching: {query}. Use Google Search.",
                 config=types.GenerateContentConfig(
                     tools=[types.Tool(google_search=types.GoogleSearch())],
                 ),
@@ -155,7 +167,7 @@ class GeminiWebBackend:
                     title=title,
                     snippet=title,
                     url=url,
-                    source_site=urlparse(url).netloc or (site or "web"),
+                    source_site=urlparse(url).netloc or "web",
                 )
             )
             if len(results) >= max_results:
