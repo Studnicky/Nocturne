@@ -28,6 +28,8 @@ def normalize_usage(
     output_text: str,
     response_metadata: dict[str, Any],
 ) -> tuple[int, int]:
+    # response_metadata is a provider-shaped blob (OpenAI/Anthropic/Google differ on
+    # nesting + key names), so dict[str, Any] is the honest type here.
     token_usage = response_metadata.get("token_usage")
     if isinstance(token_usage, dict):
         prompt_tokens = _as_int(token_usage.get("prompt_tokens") or token_usage.get("input_tokens"))

@@ -3,11 +3,14 @@
 Pure prompt-assembly functions. No LLM invocation happens here — the specialist
 service (or a downstream agent) feeds these into a chat model.
 
-TODO(next-agent): wire `conversational_response_prompt` into
-`SpecialistService._build_response_text` so final user-facing replies are
-framed as a list of suggestions (not plain bullets), and use
-`ranking_guidance_prompt` to re-rank the ProposalSet.activities against the
-caller's VisitPreferences before rendering.
+`conversational_response_prompt` is wired into
+`SpecialistService._render_conversational_response` for the final user-facing
+reply.
+
+Deferred: wire `ranking_guidance_prompt` to re-rank the
+ProposalSet.activities against the caller's VisitPreferences before rendering.
+Current ordering comes from the heuristic `_rank_activities`; an LLM re-rank is
+a behavioural change not taken here.
 """
 
 from __future__ import annotations

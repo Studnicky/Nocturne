@@ -119,7 +119,7 @@ Tests assert against this log rather than LLM text — `tests/e2e/test_api_e2e.p
 }
 ```
 
-Top-level shape: `@context`, `@type`, `conversationId`, `exportedAt`, `history`, `state`, `activities`, `source_documents`, `usage`.
+Top-level shape: `@context`, `@type`, `conversationId`, `exportedAt`, `history`, `state`, `requirements`, `activities`, `source_documents`, `usage`.
 
 ## Tests
 

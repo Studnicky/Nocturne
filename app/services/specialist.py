@@ -72,6 +72,8 @@ class SpecialistService:
     # ----- specialist_plan node helpers -----
 
     def prepare(self, *, state: TripState, conversation_id: str) -> tuple[TripState, GeoLookupResult]:
+        """Reset per-turn retrieval fields on TripState, assign an ingest batch id,
+        and persist a geo-lookup SourceDocument. Returns the mutated copy + geo result."""
         updated_state = state.model_copy(deep=True)
         updated_state.ingest_batch_id = str(uuid4())
         updated_state.retrieval_jobs = []
@@ -86,6 +88,8 @@ class SpecialistService:
         return updated_state, geo_result
 
     def build_plan(self, *, state: TripState) -> TripState:
+        """Build the RetrievalPlan by selecting worker branches whose category is
+        not hard-excluded, attach it to a fresh TripState copy, and return it."""
         workers_config = self.config.get("workers", {}) or {}
         hard_excludes = {token.lower() for token in state.preferences.hard_excludes}
         for requirement in state.requirements:
@@ -132,6 +136,7 @@ class SpecialistService:
         preferences: VisitPreferences,
         geo_result: GeoLookupResult,
     ) -> str:
+        """Compose the search-backend query string for one worker branch."""
         return ScoutQueryBuilder.build(
             worker_config=worker_config,
             preferences=preferences,
@@ -145,6 +150,8 @@ class SpecialistService:
         worker_config: dict,
         query: str,
     ) -> list[WebSearchResult]:
+        """Run the configured search backend for one worker, retrying up to
+        `tool_max_attempts` times and swallowing transient backend errors."""
         backend: SearchBackend = self._backend_factory(worker_config.get("search_backend"))
         sites = list(worker_config.get("source_sites", []))
         site = sites[0] if sites else None
@@ -235,6 +242,7 @@ class SpecialistService:
         conversation_id: str,
         ingest_batch_id: str,
     ) -> list[Activity]:
+        """Qualify one SourceDocument into Activity rows and persist the rows."""
         activities = self.activity_qualifier.qualify(
             source_document=source_document,
             preferences=preferences,
@@ -249,6 +257,8 @@ class SpecialistService:
     # ----- proposal_specialist (fan-in) node helper -----
 
     def finalize(self, *, state: TripState, worker_jobs: list[RetrievalJob]) -> tuple[TripState, str]:
+        """Fan-in step: run RAG + ranking over qualified activities, stamp the
+        ProposalSet onto TripState, and return the final user-facing reply text."""
         updated_state = state.model_copy(deep=True)
         updated_state.retrieval_jobs = list(worker_jobs)
         updated_state.sources_hit = sorted({job.source_site for job in worker_jobs if job.status == RetrievalStatus.SUCCESS})
@@ -342,10 +352,11 @@ class SpecialistService:
         Any exception — including LLMInvocationError — falls back to the
         deterministic plain-bullet renderer so the caller always gets a string.
 
-        TODO(next-agent): run ``ranking_guidance_prompt`` before rendering to
-        re-score the ProposalSet.activities against VisitPreferences when
-        multiple qualifier drafts arrive; ordering currently reflects only
-        :meth:`SpecialistService._rank_activities`.
+        Deferred: wire ``ranking_guidance_prompt`` before rendering to re-score
+        the ProposalSet.activities against VisitPreferences when multiple
+        qualifier drafts arrive. Current ordering reflects only the heuristic
+        :meth:`SpecialistService._rank_activities`; adding an LLM re-rank is a
+        behavioural change and out of scope for a non-semantic pass.
         """
         adapter = getattr(self.activity_qualifier, "adapter", None)
         if adapter is None:

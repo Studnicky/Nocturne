@@ -1,14 +1,9 @@
 """Scout query-string assembly.
 
 Central place for composing the search string that each scout worker fans out
-with. The historical implementation lives on ``SpecialistService.build_worker_query``
-and does naive f-string concatenation — that leaves double spaces when any
-component is empty and does no normalization. This module owns the cleaner
-version; the specialist service should migrate to it.
-
-TODO(handover): swap ``SpecialistService.build_worker_query`` to delegate to
-``ScoutQueryBuilder.build``. Left in place for the next agent since
-``app/services/specialist.py`` is off-limits in the current workstream.
+with. ``SpecialistService.build_worker_query`` delegates here — this module
+owns the canonical normalization (single spaces, lowercase, quoted exclude
+operator). Keep backend-specific quirks out of here; this stays neutral.
 """
 from __future__ import annotations
 
@@ -37,17 +32,30 @@ class ScoutQueryBuilder:
 
     @staticmethod
     def build(
+        *,
         worker_config: dict,
         preferences: VisitPreferences,
         geo_result: GeoLookupResult,
         requirements: Iterable[RequirementEntity],
     ) -> str:
-        """Compose the cleaned search string.
+        """Compose the cleaned search string handed to each scout backend.
 
-        - Joins non-empty components with single spaces.
-        - Collapses any incidental double whitespace.
-        - Lowercases the final string for stability across backends.
-        - Quotes excluded terms so the ``-"term"`` operator survives.
+        Components, in order: worker's ``query_prefix`` (defaulting to
+        "things to do"), user ``interests``, ``dayparts``, ``in <area>`` (taken
+        from ``preferences.city_or_area`` or the geo lookup's normalized area),
+        ``visit_window``, positive requirement terms (``REQUIRES`` /
+        ``PREFERS``), then excluded terms as ``-"term"`` for backends that
+        honour DuckDuckGo-style negation.
+
+        Normalization rules:
+          - Empty components are skipped so joins never leave double spaces.
+          - Any incidental internal whitespace runs are collapsed to single
+            spaces.
+          - The final string is lowercased for stability — backends differ in
+            case sensitivity and downstream diffing/caching benefits from a
+            canonical shape.
+          - Exclude terms are quoted so the ``-"term"`` operator survives
+            tokenization by backends that split on whitespace.
         """
         requirement_list = list(requirements)
         query_prefix = str(worker_config.get("query_prefix", "things to do")).strip()

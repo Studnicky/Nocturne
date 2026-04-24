@@ -28,6 +28,14 @@ class SearchBackend(Protocol):
 
 
 class DDGBackend:
+    """DuckDuckGo HTML scrape via :class:`WebSearchTool`.
+
+    Default backend — keyless and the only one that actually honours ``site``:
+    when non-empty, it is prepended to the query as ``site:<host>`` and passed
+    through the DDG text search. ``max_results`` is the hard upper bound on
+    returned hits — DDG may return fewer if the SERP is short.
+    """
+
     def __init__(self, tool: WebSearchTool | None = None) -> None:
         self._tool = tool or WebSearchTool()
 
@@ -36,15 +44,22 @@ class DDGBackend:
 
 
 class AnthropicWebBackend:
-    """Uses Claude's server-side web_search tool.
+    """Uses Claude's server-side ``web_search`` tool.
 
-    Claude invokes the tool internally, returns tool_result blocks containing
-    web_search_result items with {url, title}. We map those into WebSearchResult.
+    Claude invokes the tool internally and replies with ``tool_result`` blocks
+    whose content carries ``web_search_result`` items holding ``{url, title}``.
+    The backend maps those into :class:`WebSearchResult` (using ``title`` as
+    the snippet placeholder — the Claude tool does not surface raw SERP
+    snippets; :class:`PageFetcher` pulls full body text downstream).
 
-    Note: ``site`` is intentionally ignored. Prepending ``site:foo.com`` to a
-    native-tool prompt doesn't meaningfully constrain the search — and it
-    sometimes confuses the model into searching the literal ``site:foo.com``
-    token as a phrase. Configure ``source_sites: []`` for this backend.
+    Behaviour of the per-call inputs:
+      - ``site``: intentionally ignored. Prepending ``site:foo.com`` to a
+        native-tool prompt does not meaningfully constrain the search and can
+        push the model to treat ``site:foo.com`` as a literal phrase.
+        Configure ``source_sites: []`` for this backend.
+      - ``max_results``: client-side cap on how many hits are returned, NOT
+        forwarded to Anthropic (the tool itself accepts only ``max_uses``).
+        Results are truncated once this count is reached.
     """
 
     DEFAULT_MODEL = "claude-haiku-4-5"
@@ -109,13 +124,19 @@ class AnthropicWebBackend:
 class GeminiWebBackend:
     """Uses Gemini's Google Search grounding.
 
-    The model answers with citations; we pull the grounding chunks out as our
-    search hits.
+    The model answers with grounded citations; the backend pulls the
+    ``grounding_metadata.grounding_chunks`` out of the first candidate and
+    maps each web chunk to a :class:`WebSearchResult`. Title is reused as the
+    snippet since grounding chunks don't expose an independent summary.
 
-    Note: ``site`` is intentionally ignored. Native Google Search grounding
-    already resolves relevant hosts; injecting ``site:foo.com`` into the prompt
-    tends to be interpreted as a literal phrase rather than a constraint.
-    Configure ``source_sites: []`` for this backend.
+    Behaviour of the per-call inputs:
+      - ``site``: intentionally ignored. Native Google Search grounding
+        already resolves relevant hosts; injecting ``site:foo.com`` into the
+        prompt tends to be read as a literal phrase. Configure
+        ``source_sites: []`` for this backend.
+      - ``max_results``: advisory — it is mentioned in the prompt ("Find
+        N real current web pages…") AND enforced as a hard truncation after
+        the fact. Gemini may return fewer chunks than requested.
     """
 
     DEFAULT_MODEL = "gemini-2.5-flash"

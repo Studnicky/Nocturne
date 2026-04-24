@@ -18,6 +18,15 @@ from app.domain.strict_model import StrictModel
 
 
 class AgentCost(StrictModel):
+    """Per-agent USD cost line item within a :class:`ConversationCost`.
+
+    Token counts mirror :class:`app.domain.agent_usage.AgentUsage`; the cost
+    fields apply the current pricing rate returned by
+    :func:`app.domain.model_pricing.resolve_pricing`. All cost amounts are USD,
+    rounded to 6 decimals by the pricing service so sub-cent demo totals stay
+    readable. ``total_cost_usd`` == ``input_cost_usd + output_cost_usd``.
+    """
+
     agent: AgentRole
     input_tokens: int = 0
     output_tokens: int = 0
@@ -27,6 +36,14 @@ class AgentCost(StrictModel):
 
 
 class ConversationCost(StrictModel):
+    """Aggregate USD cost report for a single conversation.
+
+    ``agents`` holds one :class:`AgentCost` per agent that emitted tokens;
+    ``total_cost_usd`` is the sum of per-agent totals. ``priced_at`` is the
+    ISO-8601 UTC timestamp at which pricing was resolved — rate changes after
+    this moment are not retro-applied to earlier conversations.
+    """
+
     conversation_id: str
     agents: list[AgentCost] = Field(default_factory=list)
     total_cost_usd: float = 0.0

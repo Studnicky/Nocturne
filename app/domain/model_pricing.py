@@ -27,12 +27,20 @@ _PRICING: dict[tuple[str, str], tuple[float, float]] = {
 
 
 def resolve_pricing(provider: str | None, model: str | None) -> tuple[float, float]:
-    """Return ``(input_per_million, output_per_million)`` for (provider, model).
+    """Return ``(input_per_million, output_per_million)`` USD rates.
 
-    Unknown pairs return ``(0.0, 0.0)`` and log a warning. This is the demo
-    fallback — cost totals for unknown pairs will be zero rather than raising,
-    so callers still get a well-formed ConversationCost even when the active
-    adapter isn't in the price table.
+    Lookup strategy:
+      1. Normalize ``provider`` to lowercase and try the exact ``(provider,
+         model)`` key against the frozen price table.
+      2. If ``provider == "google"`` and step 1 missed, retry under the
+         ``"gemini"`` alias — :class:`RuntimeOverrideStore` accepts both names
+         for the same adapter, but the table keys on ``"gemini"``.
+      3. Otherwise return ``(0.0, 0.0)`` and log a warning.
+
+    Unknown pairs (including ``None`` provider or model) intentionally do not
+    raise — the demo fallback is zero cost so callers always receive a
+    well-formed :class:`ConversationCost` even when the active adapter isn't
+    in the price table.
     """
     if provider is None or model is None:
         logger.warning(

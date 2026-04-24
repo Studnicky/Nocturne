@@ -17,7 +17,3 @@ class RetrievalStatus(str, Enum):
     SUCCESS = "success"
     FAILED = "failed"
     PARTIAL = "partial"
-
-    # TODO: wire PARTIAL into scout_subgraph aggregate() logic on next touch —
-    # currently aggregate() only distinguishes SUCCESS vs FAILED and should be
-    # updated to emit PARTIAL when some-but-not-all sources qualify.

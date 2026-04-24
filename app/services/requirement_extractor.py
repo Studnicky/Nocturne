@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+from typing import Any
 from uuid import uuid4
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -19,11 +20,14 @@ logger = logging.getLogger(__name__)
 
 
 class RequirementExtractor:
+    """LLM-backed extractor that parses a user message into preferences + requirements."""
+
     def __init__(self, *, adapter: BaseChatModel | None, required_slots: list[str], max_attempts: int = 1) -> None:
         self.adapter = adapter
         self.required_slots = required_slots
         self.max_attempts = max(1, max_attempts)
-        self.last_response_metadata: dict = {}
+        # Raw LangChain response metadata (provider-shaped blob) kept for token accounting.
+        self.last_response_metadata: dict[str, Any] = {}
 
     def extract(
         self,
@@ -32,6 +36,8 @@ class RequirementExtractor:
         current_preferences: VisitPreferences,
         user_message: str,
     ) -> tuple[VisitPreferences, list[RequirementEntity], list[str]]:
+        """Merge `user_message` into `current_preferences` via the LLM and return
+        `(merged_preferences, new_requirement_entities, still_missing_slot_names)`."""
         extraction = self._run_extraction(current_preferences=current_preferences, user_message=user_message)
         preferences = self._merge_preferences(current_preferences, extraction.preferences)
         missing_slots = self._compute_missing_slots(preferences)

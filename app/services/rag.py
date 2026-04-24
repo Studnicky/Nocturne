@@ -7,7 +7,10 @@ from app.domain.visit_preferences import VisitPreferences
 
 
 class RAGService:
+    """Thin query façade: turn VisitPreferences into an ActivityQueryFilters lookup."""
+
     def retrieve_activities_for_preferences(self, preferences: VisitPreferences, *, ingest_batch_id: str) -> list[Activity]:
+        """Return Activity rows for `ingest_batch_id` that satisfy the preference filters."""
         filters = ActivityQueryFilters(
             ingest_batch_id=ingest_batch_id,
             city_or_area=preferences.city_or_area,

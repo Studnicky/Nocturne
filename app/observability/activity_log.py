@@ -12,6 +12,7 @@ from typing import Any, Iterator
 from uuid import uuid4
 
 from app.core.config import settings
+from app.domain.conversation_export import NOCTURNE_ONTOLOGY_IRI
 
 
 _current_log_var: ContextVar["ActivityLog | None"] = ContextVar("nocturne_activity_log", default=None)
@@ -24,6 +25,12 @@ def log_activity(
     agent: str,
     component: str,
 ) -> Iterator["ActivityRecorder"]:
+    """Context-scoped wrapper around ``ActivityLog.activity``.
+
+    Resolves the ambient ``ActivityLog`` (bound via :meth:`ActivityLog.bind`) and
+    yields a recorder. Outside a bound context a null recorder is yielded, so
+    callers can instrument freely without checking whether logging is active.
+    """
     log = ActivityLog.current()
     if log is None:
         yield ActivityRecorder.null()
@@ -32,15 +39,27 @@ def log_activity(
         yield recorder
 
 
-PROV_CONTEXT = {
+# JSON-LD @context envelope for every PROV-O entry appended by ActivityLog.
+# The ``nocturne`` prefix resolves to NOCTURNE_ONTOLOGY_IRI so this file and
+# domain/conversation_export.py agree on the ontology namespace.
+PROV_CONTEXT: dict[str, str] = {
     "prov": "http://www.w3.org/ns/prov#",
     "xsd": "http://www.w3.org/2001/XMLSchema#",
-    "nocturne": "http://ontology.city-explorer.org/nocturne#",
+    "nocturne": NOCTURNE_ONTOLOGY_IRI,
 }
 
 
 @dataclass
 class ActivityRecorder:
+    """Mutable scratch buffer for one in-flight PROV-O activity.
+
+    Lifecycle: created inside :meth:`ActivityLog.activity`, handed to caller
+    code via a context manager, flushed to disk once the block exits. Callers
+    use :meth:`record_input` / :meth:`record_output` to attach PROV entities
+    (used / generated), and :meth:`annotate` to tack arbitrary scalar extras
+    onto the emitted JSON-LD entry under the ``nocturne:`` prefix.
+    """
+
     activity_id: str
     activity_type: str
     agent: str
@@ -53,12 +72,23 @@ class ActivityRecorder:
     extras: dict[str, Any] = field(default_factory=dict)
 
     def record_input(self, *, kind: str, value: str | None = None, payload: dict[str, Any] | None = None) -> None:
+        """Append a ``prov:used`` entity for an input to this activity.
+
+        Pass ``value`` for scalars (they become the content hashed) or
+        ``payload`` for structured data (JSON-serialized, sorted keys).
+        """
         self.used.append(ActivityRecorder._entity(kind=kind, value=value, payload=payload))
 
     def record_output(self, *, kind: str, value: str | None = None, payload: dict[str, Any] | None = None) -> None:
+        """Append a ``prov:generated`` entity for an output of this activity.
+
+        Same argument shape as :meth:`record_input`; content-addressed by
+        SHA-256 for deduplication across log entries.
+        """
         self.generated.append(ActivityRecorder._entity(kind=kind, value=value, payload=payload))
 
     def annotate(self, key: str, value: Any) -> None:
+        """Add a scalar/dict extra to the emitted entry under ``nocturne:<key>``."""
         self.extras[key] = value
 
     @staticmethod
@@ -93,6 +123,20 @@ class ActivityRecorder:
 
 
 class ActivityLog:
+    """Newline-delimited PROV-O activity log scoped to (conversation, request).
+
+    One log file per HTTP request: ``<logs_dir>/<conversation_id>/<request_id>.ndjson``.
+    Each line is a JSON-LD :class:`dict` following PROV-O vocabulary — the
+    envelope is intentionally mixed-type (``dict[str, Any]``) because it
+    carries ``@context`` strings, nested ``prov:Agent`` and ``prov:Entity``
+    objects, and arbitrary ``nocturne:*`` annotations.
+
+    Bind a log to the current async/request context with :meth:`bind`, then
+    use :meth:`activity` (or the module-level :func:`log_activity` helper) to
+    open a scoped recorder. Chained activities are linked via
+    ``prov:wasInformedBy`` pointing at the previous activity's id.
+    """
+
     def __init__(self, *, conversation_id: str, request_id: str, log_root: Path | None = None) -> None:
         self.conversation_id = conversation_id
         self.request_id = request_id
@@ -138,6 +182,10 @@ class ActivityLog:
             self._last_activity_id = recorder.activity_id
 
     def _build_entry(self, recorder: ActivityRecorder) -> dict[str, Any]:
+        # The entry is a JSON-LD envelope: it mixes IRI strings, nested PROV
+        # Agent / Entity dicts, timestamp strings, a list of used/generated
+        # entities, and arbitrary nocturne:* annotations. A stricter TypedDict
+        # would quickly devolve into unions, so dict[str, Any] is deliberate.
         entry: dict[str, Any] = {
             "@context": PROV_CONTEXT,
             "@id": recorder.activity_id,

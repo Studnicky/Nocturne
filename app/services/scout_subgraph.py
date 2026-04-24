@@ -34,7 +34,6 @@ a tiny translation wrapper.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Annotated, Any, Callable, TypedDict
-from uuid import uuid4
 
 from langgraph.graph import END, StateGraph
 
@@ -85,6 +84,7 @@ class ScoutGraph:
         self.compiled = self._build()
 
     def _build(self):
+        """Wire the scout subgraph DAG and return the compiled LangGraph runnable."""
         graph = StateGraph(WorkerState)
         graph.add_node("build_query", self.build_query)
         graph.add_node("search", self.search)
@@ -100,11 +100,13 @@ class ScoutGraph:
         return graph.compile()
 
     def invoke(self, state: WorkerState) -> WorkerState:
+        """Run the compiled subgraph end-to-end for a single worker branch."""
         return self.compiled.invoke(state)
 
     # ----- nodes -----
 
     def build_query(self, state: WorkerState) -> dict:
+        """Node: assemble the search query string for this worker."""
         query = self.service.build_worker_query(
             worker_config=state["worker_config"],
             state=state["trip_state"],
@@ -114,6 +116,7 @@ class ScoutGraph:
         return {"query": query}
 
     def search(self, state: WorkerState) -> dict:
+        """Node: run the configured search backend and record PROV-O activity."""
         with log_activity(
             activity_type=f"{state['worker_name']}.search",
             agent=state["worker_name"],
@@ -132,6 +135,7 @@ class ScoutGraph:
         return {"search_results": list(results)}
 
     def fetch(self, state: WorkerState) -> dict:
+        """Node: fetch each search-result URL and persist (or dedup) its SourceDocument."""
         documents: list[SourceDocument] = []
         for result in state["search_results"]:
             document = self.service.persist_source_document(
@@ -155,6 +159,8 @@ class ScoutGraph:
         return {"source_documents": documents}
 
     def qualify(self, state: WorkerState) -> dict:
+        """Node: run the LLM qualifier over each fetched SourceDocument, capturing
+        any LLMInvocationError onto WorkerState for aggregate to turn into FAILED."""
         qualified: list[Activity] = []
         with log_activity(
             activity_type=f"{state['worker_name']}.qualify",
@@ -180,17 +186,19 @@ class ScoutGraph:
         return {"qualified_activities": qualified}
 
     def aggregate(self, state: WorkerState) -> dict:
-        # F.8: aggregate now distinguishes SUCCESS / PARTIAL / FAILED by
-        # counting which source_documents contributed at least one qualified
-        # activity. PARTIAL is surfaced when some-but-not-all sources qualified
-        # so the specialist fan-in can treat it as a degraded-but-usable
-        # retrieval rather than a hard failure.
-        #
-        # TODO(specialist): `app.services.specialist._summarize_scout_errors`
-        # currently lumps every non-SUCCESS status into "failed". It should be
-        # updated to treat PARTIAL as a usable-but-degraded result (i.e. not
-        # summarize it as an error). Flagged here because specialist.py is
-        # owned by a parallel agent during this change.
+        """Node: fold qualify output into a single typed RetrievalJob.
+
+        F.8: aggregate distinguishes SUCCESS / PARTIAL / FAILED by counting
+        which source_documents contributed at least one qualified activity.
+        PARTIAL is surfaced when some-but-not-all sources qualified so the
+        specialist fan-in can treat it as degraded-but-usable rather than a
+        hard failure.
+
+        Deferred: ``SpecialistService._summarize_scout_errors`` currently
+        lumps every non-SUCCESS status into "failed" when summarising user-
+        facing errors. Treating PARTIAL as degraded-but-usable there is a
+        behavioural change and out of scope for a non-semantic pass.
+        """
         worker = AgentRole(state["worker_name"])
         source_sites = list(state["worker_config"].get("source_sites", []))
         source_site = source_sites[0] if source_sites else "web"

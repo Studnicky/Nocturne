@@ -21,6 +21,8 @@ DEFAULT_QUESTION_MAP: dict[str, str] = {
 
 
 class IntakeService:
+    """Concierge intake: merge user utterances into TripState + decide handoff."""
+
     def __init__(self, config: dict, requirement_extractor: RequirementExtractor) -> None:
         preference_schema = config.get("preference_schema", {})
         question_map = preference_schema.get("question_map", {})
@@ -28,6 +30,8 @@ class IntakeService:
         self.requirement_extractor = requirement_extractor
 
     def apply_user_message(self, *, conversation_id: str, state: TripState, user_message: str) -> tuple[TripState, str]:
+        """Extract preferences from the user message, update TripState, and return
+        either a follow-up question (if slots remain) or a handoff confirmation."""
         preferences, requirements, missing_slots = self.requirement_extractor.extract(
             conversation_id=conversation_id,
             current_preferences=state.preferences,
