@@ -4,6 +4,7 @@
 logs/
 oxigraph-data/
 .venv/
+.claude/
 __pycache__/
 .pytest_cache/
 *.pyc
