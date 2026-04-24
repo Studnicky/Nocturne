@@ -28,7 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - JSON-LD conversation export/import via `GET`/`POST /conversations/{id}/export.jsonld`.
   Round-trippable; covered by an E2E test.
 - Runtime provider/model overrides via `GET`/`PUT`/`DELETE /settings` —
-  per-agent swap and API-key injection with no restart.
+  per-agent swap and API-key injection with no restart. `PUT` and `DELETE`
+  invalidate the compiled-graph cache so adapters rebind on the next turn.
+- Cross-batch `SourceDocument` dedup on the save path — a pre-existing
+  `content_hash` (scoped to the conversation) short-circuits persistence and
+  surfaces `nocturne:deduplicated: true` in the PROV-O log.
+- Orchestrator cache: the compiled LangGraph is built once per process and
+  reused across requests; `/settings` mutations invalidate it.
 - `GET /conversations/{id}/cost` endpoint applying a model pricing registry
   (Anthropic, Gemini, OpenAI) to captured token counts for per-agent and total
   USD cost.

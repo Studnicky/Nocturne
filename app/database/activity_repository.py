@@ -102,6 +102,27 @@ class ActivityRepository:
         self._store.add_quads(quads)
 
     def query_activities(self, filters: ActivityQueryFilters) -> list[Activity]:
+        """Run the filtered activity lookup against the graph store.
+
+        Date filtering has two modes, chosen by precedence:
+
+          1. ``parsed_visit_window`` present → strict overlap. The activity's
+             ``:startDate`` / ``:endDate`` triples must form a span that
+             intersects the window, enforced as
+             ``startDate <= window.end AND endDate >= window.start``.
+             Activities without both date triples are silently dropped.
+          2. ``parsed_visit_window`` absent, ``visit_window`` present →
+             free-text fallback. A case-insensitive ``CONTAINS`` over the raw
+             ``:date`` literal (e.g. matching ``"weekend"`` against the stored
+             string). This is coarse and exists for drafts where the caller
+             never parsed the window into a ``DateRange``.
+          3. Neither present → no date narrowing beyond the hard requirement
+             that every matched activity has a ``:date`` triple at all.
+
+        Returns activities as fully-materialized :class:`Activity` models by
+        decoding the ``:payload`` JSON triple attached at ``save_activity``
+        time.
+        """
         ns = self._store.ns
         safe = UnifiedStore.safe_literal
         batch_literal = safe(filters.ingest_batch_id)

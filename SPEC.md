@@ -49,7 +49,7 @@ The target user flow is:
 |---|---|---|---|---|
 | 6.1 | Real internet retrieval | ✅ | DDG scrape via `ddgs`, page fetch via `PageFetcher`, plus native-provider search through Anthropic `web_search` and Gemini Google Search grounding. | — |
 | 6.2 | Explicit tool pre/post contract | ✅ | `GeoLookupTool.preprocess → fetch → postprocess` against Nominatim with graceful fallback (`GeoLookupResult.fallback_used=True`). Covered by `tests/test_tool_contract.py`. | — |
-| 6.3 | Source preservation | ✅ | `SourceDocument` persisted with `:contentHash`, `:httpStatus`, `:rawText`, `:sourceSite`, `:sourceUrl`, `:fetchedAt`, `:queryUsed`, `:extractorName`, `:ingestBatchId` indexed as triples. `Activity` → `:derivedFrom` → `SourceDocument`. | Cross-batch dedup by `content_hash` (framework wired; not applied on save path yet). |
+| 6.3 | Source preservation | ✅ | `SourceDocument` persisted with `:contentHash`, `:httpStatus`, `:rawText`, `:sourceSite`, `:sourceUrl`, `:fetchedAt`, `:queryUsed`, `:extractorName`, `:ingestBatchId` indexed as triples. `Activity` → `:derivedFrom` → `SourceDocument`. Cross-batch dedup by `content_hash` is applied on the save path: a pre-existing hash short-circuits persistence and surfaces `nocturne:deduplicated: true` in the PROV-O log. | — |
 
 ## 7. Graph Requirements
 
@@ -78,7 +78,7 @@ The target user flow is:
 
 | § | Requirement | Status | Notes | Deferred |
 |---|---|---|---|---|
-| 10 | 3–5 meaningful tests | ✅ | 13 total: 3 unit (tool pre/post contract, LLM error classifier, page fetcher, scout aggregate) + 10 E2E (intake handoff trigger, mocked-LLM orchestration, tool failure path, age-gate, export/import, settings override, usage attribution, provenance grounding, hard-excludes, date-required gate). Deterministic, no live API keys required. | — |
+| 10 | 3–5 meaningful tests | ✅ | 33 total (30 run offline, 3 `live_llm`-gated): unit coverage for tool pre/post contract, page fetcher, scout aggregate, orchestrator cache, specialist pipeline; E2E for intake handoff trigger, mocked-LLM orchestration, tool failure path, age-gate, export/import, settings override, usage attribution, provenance grounding, hard-excludes, date-required gate. Deterministic, no live API keys required for the default run. | — |
 
 ## 11. Design Document Coverage
 
@@ -92,7 +92,6 @@ Out of scope for this code test: frontend experience, full production scraper co
 
 ## Deferred — global list
 
-- Cross-batch dedup by `content_hash` (framework wired in `SourceDocument`; not yet applied on the save path).
 - Real tokenizer for OpenAI fallback (`tiktoken`); Anthropic tokenizer for Claude fallback.
 - Intake normalization of `visit_window` to an ISO date range.
 - Supervisor-LLM routing at the orchestrator level (needed once we cross ~5 public agents).

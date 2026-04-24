@@ -30,7 +30,7 @@ One-page "built / skipped / deferred" snapshot. Architecture sketch in
   key injection without restart.
 - Conversation export/import via `GET`/`POST /conversations/{id}/export.jsonld`.
 - Docker-only deliverable: `docker compose up --build`. No local-venv path.
-- 13 tests (3 unit + 10 E2E), deterministic, no live API keys required.
+- 33 tests (30 offline + 3 `live_llm`-gated), deterministic, no live API keys required for the default run.
 
 ## Skipped (intentional non-goals)
 
@@ -46,6 +46,6 @@ One-page "built / skipped / deferred" snapshot. Architecture sketch in
 
 See the "Deferred" column in [SPEC.md](./SPEC.md) for the authoritative list
 and the "Known gaps" section in [README.md](./README.md) for runtime caveats.
-Highlights: cross-batch `content_hash` dedup on the save path; `tiktoken`
-tokenizer fallback; ISO date-range normalization for `visit_window`; intake
-prompts for optional filter fields; always-index geo/time triples on `Activity`.
+Highlights: `tiktoken` tokenizer fallback; ISO date-range normalization for
+`visit_window`; intake prompts for optional filter fields; always-index
+geo/time triples on `Activity`.

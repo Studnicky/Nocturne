@@ -40,6 +40,7 @@ def get_orchestrator() -> NocturneOrchestrator:
 
 @router.post("", response_model=ConversationCreated)
 async def create_conversation() -> ConversationCreated:
+    """Create a fresh conversation and return its server-assigned id."""
     conversation_id = str(uuid.uuid4())
     db.conversations.create_conversation(conversation_id)
     return ConversationCreated(id=conversation_id)
@@ -51,6 +52,7 @@ async def send_message(
     user_message: UserMessageRequest,
     orchestrator: NocturneOrchestrator = Depends(get_orchestrator),
 ) -> Message:
+    """Send a user turn; runs the LangGraph DAG and returns the assistant reply."""
     conversation = db.conversations.get_conversation(conversation_id)
     if conversation is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -105,6 +107,7 @@ async def send_message(
 
 @router.get("/{conversation_id}", response_model=Conversation)
 async def get_conversation(conversation_id: str) -> Conversation:
+    """Return full conversation history, current TripState, and per-message agent attribution."""
     conversation = db.conversations.get_conversation(conversation_id)
     if conversation is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -113,6 +116,7 @@ async def get_conversation(conversation_id: str) -> Conversation:
 
 @router.get("/{conversation_id}/usage")
 async def get_usage(conversation_id: str):
+    """Return per-agent token totals (input/output) captured across the conversation."""
     usage = db.conversations.get_usage(conversation_id)
     if usage is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -190,6 +194,7 @@ def _build_conversation_export(conversation_id: str) -> ConversationExport:
 
 @router.get("/{conversation_id}/export.jsonld")
 async def export_conversation(conversation_id: str) -> JSONResponse:
+    """Export the conversation as a self-describing JSON-LD document (history, state, requirements, activities, sources, usage)."""
     export = _build_conversation_export(conversation_id)
     return JSONResponse(
         content=export.model_dump(mode="json", by_alias=True),
@@ -202,6 +207,7 @@ async def export_conversation(conversation_id: str) -> JSONResponse:
 
 @router.post("/{conversation_id}/export.jsonld")
 async def import_conversation(conversation_id: str, payload: ConversationImport) -> JSONResponse:
+    """Re-import a previously exported JSON-LD conversation document, replacing any existing state at this id."""
     if payload.conversation_id != conversation_id:
         raise HTTPException(status_code=400, detail="conversationId in payload must match URL path")
 

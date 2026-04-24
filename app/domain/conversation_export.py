@@ -1,10 +1,5 @@
 from __future__ import annotations
 
-# TODO: the POST handler in app/api/conversations.py should migrate to accepting
-# ConversationImport (below) instead of ConversationExport. The server ignores
-# any client-supplied exportedAt on import and populates a fresh one on the
-# ConversationExport reply.
-
 from pydantic import Field
 
 from app.domain.activity import Activity
@@ -15,9 +10,13 @@ from app.domain.source_document import SourceDocument
 from app.domain.strict_model import StrictModel
 from app.domain.trip_state import TripState
 
+# Canonical nocturne ontology IRI. Shared with app/observability/activity_log.py
+# (PROV-O @context) — keep these in lockstep.
+NOCTURNE_ONTOLOGY_IRI: str = "http://ontology.city-explorer.org/nocturne#"
+
 
 JSONLD_CONTEXT: dict[str, str] = {
-    "nocturne": "http://ontology.city-explorer.org/nocturne#",
+    "nocturne": NOCTURNE_ONTOLOGY_IRI,
     "prov": "http://www.w3.org/ns/prov#",
     "xsd": "http://www.w3.org/2001/XMLSchema#",
     "conversationId": "nocturne:conversationId",

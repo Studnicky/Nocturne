@@ -30,19 +30,39 @@ class UnifiedStore:
     # ----- primitives -----
 
     def add_quad(self, quad: Quad) -> None:
+        """Insert a single quad into the underlying pyoxigraph store."""
         self.store.add(quad)
 
     def add_quads(self, quads: Iterable[Quad]) -> None:
+        """Bulk-insert an iterable of quads.
+
+        Materializes the iterable into a list first — pyoxigraph's
+        ``bulk_extend`` needs a sized sequence and generators would be exhausted
+        by internal re-iteration.
+        """
         self.store.bulk_extend(list(quads))
 
     def query(self, sparql: str) -> Any:
+        """Execute a SPARQL SELECT/ASK/CONSTRUCT query and return the raw result.
+
+        Pass-through to ``pyoxigraph.Store.query``. Repositories wrap this with
+        the parsing they need (e.g. reading ``?payload`` bindings into pydantic
+        models). SPARQL UPDATE goes through :meth:`update` instead.
+        """
         return self.store.query(sparql)
 
     def update(self, sparql: str) -> None:
-        """For DELETE-shaped SPARQL updates only. Writes use add_quad(s)."""
+        """Execute a SPARQL UPDATE (DELETE or DELETE/INSERT).
+
+        Writes to individual triples should always go through :meth:`add_quad`
+        or :meth:`add_quads` with strongly-typed literals; this entry point is
+        reserved for updates whose shape is naturally SPARQL (e.g. atomic
+        DELETE-then-INSERT of a state payload).
+        """
         self.store.update(sparql)
 
     def load_initial_data(self, ttl_path: str) -> None:
+        """Load a Turtle file into the store if it exists. No-op otherwise."""
         if ttl_path and os.path.exists(ttl_path):
             with open(ttl_path, "rb") as ttl_file:
                 self.store.load(ttl_file, pyoxigraph.RdfFormat.TURTLE, base_iri="http://example.org/")
@@ -59,10 +79,19 @@ class UnifiedStore:
 
     @staticmethod
     def safe_literal(value: str) -> str:
-        """Escape control chars, bidirectional overrides, null bytes, backslash, quote,
-        newline, carriage return, and tab for safe inclusion inside a SPARQL "..."
-        literal. Used only for FILTER/ASK/SELECT read-path interpolation — writes
-        should go through add_quad with a real Literal."""
+        """Sanitize a Python string for safe interpolation into a SPARQL ``"..."`` literal.
+
+        Applied transforms (in order):
+          1. Remove null bytes and Unicode bidi/format markers (RLO, LRE, BOM,
+             isolates, etc.) — these can fool visual inspection and some
+             SPARQL parsers into misreading injection attempts.
+          2. Strip C0/C1 control characters except ``\\t``, ``\\n``, ``\\r``.
+          3. Escape ``\\``, ``"``, ``\\r``, ``\\n``, ``\\t`` for literal safety.
+
+        Use only on the read path (``FILTER``/``ASK``/``SELECT`` string
+        interpolation). Writes must go through :meth:`add_quad` /
+        :meth:`add_quads` with a typed :class:`pyoxigraph.Literal`.
+        """
         # Strip bidi/format characters that can fool visual inspection and some parsers.
         bidi_markers = (
             "‪",  # LEFT-TO-RIGHT EMBEDDING

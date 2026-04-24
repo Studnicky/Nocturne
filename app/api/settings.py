@@ -42,11 +42,13 @@ def _effective() -> EffectiveSettings:
 
 @router.get("", response_model=EffectiveSettings)
 async def get_settings() -> EffectiveSettings:
+    """Return the effective settings (cold-start defaults merged with runtime overrides); keys are reported as presence flags, never echoed."""
     return _effective()
 
 
 @router.put("", response_model=EffectiveSettings)
 async def update_settings(payload: SettingsUpdate) -> EffectiveSettings:
+    """Merge runtime overrides (per-agent provider/model and provider API keys); invalidates the orchestrator cache so the next turn rebuilds adapters."""
     RuntimeOverrideStore.apply(
         RuntimeOverrides(
             openai_api_key=payload.openai_api_key,
@@ -63,6 +65,7 @@ async def update_settings(payload: SettingsUpdate) -> EffectiveSettings:
 
 @router.delete("", response_model=EffectiveSettings)
 async def reset_settings() -> EffectiveSettings:
+    """Clear all runtime overrides (reverting to cold-start defaults) and invalidate the orchestrator cache."""
     RuntimeOverrideStore.reset()
     orchestrator_cache.invalidate()
     return _effective()

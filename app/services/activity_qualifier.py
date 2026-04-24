@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 from uuid import uuid4
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -19,10 +20,13 @@ logger = logging.getLogger(__name__)
 
 
 class ActivityQualifier:
+    """LLM-backed qualifier that turns a raw SourceDocument into typed Activity rows."""
+
     def __init__(self, *, adapter: BaseChatModel | None, max_attempts: int = 1) -> None:
         self.adapter = adapter
         self.max_attempts = max(1, max_attempts)
-        self.last_response_metadata: dict = {}
+        # Raw LangChain response metadata (provider-shaped blob) kept for token accounting.
+        self.last_response_metadata: dict[str, Any] = {}
 
     def qualify(
         self,
@@ -33,6 +37,8 @@ class ActivityQualifier:
         conversation_id: str,
         ingest_batch_id: str,
     ) -> list[Activity]:
+        """Run the qualification LLM over `source_document` and return Activity rows
+        that pass the hard date + legal-drinking-age gates (malformed drafts dropped)."""
         qualification = self._run_qualification(
             source_document=source_document,
             preferences=preferences,
