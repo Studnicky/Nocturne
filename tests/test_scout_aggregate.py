@@ -43,7 +43,7 @@ def _source_document(doc_id: str) -> SourceDocument:
     )
 
 
-def _activity(activity_id: str) -> Activity:
+def _activity(activity_id: str, source_document_ids: list[str] | None = None) -> Activity:
     return Activity(
         id=activity_id,
         canonical_title=f"Activity {activity_id}",
@@ -53,7 +53,7 @@ def _activity(activity_id: str) -> Activity:
         category="nightlife",
         date="2026-04-26",
         source_id=f"src-{activity_id}",
-        source_document_ids=[f"doc-{activity_id}"],
+        source_document_ids=source_document_ids if source_document_ids is not None else [f"doc-{activity_id}"],
         ingest_batch_id="batch-1",
         conversation_id="conv-1",
     )
@@ -111,9 +111,13 @@ def test_aggregate_marks_job_failed_on_empty_search_results(scout_graph: ScoutGr
     assert job.error == "No results returned"
 
 
-def test_aggregate_marks_job_success_with_qualified_activities(scout_graph: ScoutGraph) -> None:
+def test_aggregate_marks_job_success_when_every_source_contributes(scout_graph: ScoutGraph) -> None:
     documents = [_source_document("d1"), _source_document("d2")]
-    activities = [_activity("a1"), _activity("a2"), _activity("a3")]
+    activities = [
+        _activity("a1", source_document_ids=["d1"]),
+        _activity("a2", source_document_ids=["d2"]),
+        _activity("a3", source_document_ids=["d1"]),
+    ]
     # Populate search_results with stand-ins so the empty-results branch is skipped;
     # aggregate only inspects `len(search_results)`.
     state: WorkerState = {
@@ -134,3 +138,53 @@ def test_aggregate_marks_job_success_with_qualified_activities(scout_graph: Scou
     assert job.documents_ingested == 2
     assert job.activities_ingested == 3
     assert job.error is None
+
+
+def test_aggregate_marks_job_partial_when_some_sources_qualify(scout_graph: ScoutGraph) -> None:
+    # Three documents; only two produce qualified activities. The third
+    # contributes no activity and therefore triggers PARTIAL.
+    documents = [_source_document("d1"), _source_document("d2"), _source_document("d3")]
+    activities = [
+        _activity("a1", source_document_ids=["d1"]),
+        _activity("a2", source_document_ids=["d2"]),
+    ]
+    state: WorkerState = {
+        "worker_name": _WORKER_NAME,
+        "worker_config": _worker_config(),
+        "query": "greenpoint jazz",
+        "search_results": [object(), object(), object()],  # type: ignore[list-item]
+        "source_documents": documents,
+        "qualified_activities": activities,
+        "llm_error": None,
+    }
+
+    result = scout_graph.aggregate(state)
+
+    job = result["retrieval_job"]
+    assert job.status is RetrievalStatus.PARTIAL
+    assert job.worker is AgentRole.EDITORIAL_SCOUT
+    assert job.documents_ingested == 3
+    assert job.activities_ingested == 2
+    assert job.error == "qualified 2 of 3 sources"
+
+
+def test_aggregate_marks_job_failed_when_no_activities_produced(scout_graph: ScoutGraph) -> None:
+    documents = [_source_document("d1"), _source_document("d2")]
+    state: WorkerState = {
+        "worker_name": _WORKER_NAME,
+        "worker_config": _worker_config(),
+        "query": "greenpoint jazz",
+        "search_results": [object(), object()],  # type: ignore[list-item]
+        "source_documents": documents,
+        "qualified_activities": [],
+        "llm_error": None,
+    }
+
+    result = scout_graph.aggregate(state)
+
+    job = result["retrieval_job"]
+    assert job.status is RetrievalStatus.FAILED
+    assert job.worker is AgentRole.EDITORIAL_SCOUT
+    assert job.documents_ingested == 2
+    assert job.activities_ingested == 0
+    assert job.error == "No fully qualified activities produced"
