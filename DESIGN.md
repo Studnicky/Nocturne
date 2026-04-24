@@ -2,7 +2,9 @@
 
 ## A. Streaming Architecture
 
-Server-Sent Events is the right transport here. The interaction is one-way — the LLM generates, the client renders — and SSE folds neatly into FastAPI's `StreamingResponse` with a browser `EventSource` on the other end. We would not reach for WebSockets: they add a bidirectional framing channel we do not need, and they lose the automatic reconnect semantics browsers give SSE for free. An `event: token` / `event: sentence` / `event: done` vocabulary on a single stream is enough.
+Streaming is out of scope for this implementation and, candidly, a low-priority question for the product I care about — a city-visit planner returns a structured `ProposalSet` on conversation close, not a paragraph the user reads token-by-token. The value of SSE here would be perceived latency on the intake turn, which already lands in ~2.7s. Below is the design we would adopt if UX feedback later said token streaming was needed.
+
+Server-Sent Events is the right transport. The interaction is one-way — the LLM generates, the client renders — and SSE folds neatly into FastAPI's `StreamingResponse` with a browser `EventSource` on the other end. WebSockets add a bidirectional framing channel we do not need and lose the automatic reconnect semantics browsers give SSE for free. An `event: token` / `event: sentence` / `event: done` vocabulary on a single stream is enough.
 
 Two consumers want different chunk sizes off the same upstream token queue, so the producer becomes a fan-out. The UI wants token-level chunks to feel live; a TTS sink wants sentence-boundary chunks so prosody does not stutter mid-word. The cleanest shape is a single in-process async queue that every LLM token is pushed onto, with two downstream coroutines reading it — one emits raw tokens as SSE events, the other accumulates into a sentence buffer (flush on `.`/`!`/`?`/newline, or on a time budget to avoid a hung sentence). Each emitted event carries a monotonic `seq` tagged at emission time, plus a `kind` discriminator so the client can multiplex.
 
