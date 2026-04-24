@@ -173,48 +173,108 @@ python -m pytest tests/                            # everything (respects addopt
 
 The non-live cohort stubs LLM calls via `tests/fixtures/stub_chat_model.StubChatModel` — prime a structured response, feed it through the real `RequirementExtractor` / `ActivityQualifier`, assert the full graph.
 
+## Conversation flow
+
+The user does **not** dump the full ask in one message. `concierge_intake` asks targeted follow-up questions one slot at a time until all required preferences are populated, then triggers handoff. Mid-conversation refinements are first-class — the user can change interests, budget, or party mid-plan and the specialist re-dispatches.
+
+1. **Progressive intake.** Each user turn runs through `RequirementExtractor`, which produces a `VisitPreferences` delta and a `missing_slots` list. If anything required is still missing, intake returns a question aimed at the first missing slot. Required slots today: `city_or_area`, `visit_window`, `dayparts`, `interests`, `budget`, `age`, `party_type`.
+2. **Silent gates during intake.** If the user says they're 17 and lists alcohol-related interests, those interests are stripped and moved to `preferences.hard_excludes` so downstream SPARQL never returns pubs. Nothing is hard-rejected — the planner just quietly filters.
+3. **Handoff.** As soon as `missing_slots == []`, `HandoffState.ready` flips True. The next turn routes to `specialist_plan → scouts → proposal_specialist`.
+4. **Refinement.** After handoff, any subsequent user message re-enters `concierge_intake`. New preferences merge into the existing `VisitPreferences`. If the merge produces changes (new excludes, different budget, different interests), `specialist_plan` re-runs with a fresh `ingest_batch_id` and the specialist produces an updated proposal set. Cross-batch dedup prevents the same `SourceDocument` being re-ingested.
+5. **Context preserved across the whole flow.** Every turn sees the full `TripState`, the running `RequirementEntity` list (with `requires` / `prefers` / `excludes` relations), and the PROV-O audit chain.
+
 ## Sample end-to-end interaction
 
-A real two-turn conversation + a settings swap + cost inspection + JSON-LD export. Copy-paste into a shell with the stack running.
+A real progressive-intake conversation + mid-conversation refinement + settings hot-swap + cost inspection + JSON-LD export. Copy-paste into a shell with the stack running. Expected output patterns noted inline.
 
 ```bash
 #!/usr/bin/env bash
 set -e
 BASE=http://localhost:8000
+say() { printf "\n\033[1;34m==> %s\033[0m\n" "$*"; }
 
 # -- 1. Start a conversation -------------------------------------------------
 CONV=$(curl -sS -X POST $BASE/conversations | jq -r .id)
-echo "conversation: $CONV"
+say "conversation: $CONV"
 
-# -- 2. Intake turn — user states the full ask ------------------------------
-#       concierge_intake extracts preferences, flips handoff.ready when all
-#       required slots are populated (city, window, dayparts, interests,
-#       budget, age, party_type). Silently filters alcohol interests if age<21.
-curl -sS -X POST $BASE/conversations/$CONV/messages \
-  -H 'content-type: application/json' \
-  -d '{"content":"I am visiting SoHo this weekend with my partner, age 32, want art galleries and food in the evening, budget $25-$75 per person"}' \
-  | jq '.agent, .content'
+# Helper — send one user turn and pretty-print agent + content.
+turn() {
+  curl -sS -X POST $BASE/conversations/$CONV/messages \
+    -H 'content-type: application/json' \
+    -d "{\"content\":$(jq -Rn --arg c "$1" '$c')}" \
+    | jq -r '"[\(.agent)] \(.content)"'
+}
 
-# -- 3. Specialist turn — user asks for the plan ----------------------------
-#       handoff.ready is True now, so route_after_intake dispatches to
-#       specialist_plan, which fans out five scouts (three DDG-pinned plus
-#       Anthropic web_search and Gemini grounding), qualifies each source
-#       through the activity qualifier, applies SPARQL hard gates, ranks.
-curl -sS -X POST $BASE/conversations/$CONV/messages \
-  -H 'content-type: application/json' \
-  -d '{"content":"Plan my Saturday evening."}' \
-  | jq '.agent, .content'
+# -- 2. Vague opener — user says almost nothing -----------------------------
+#       Intake fills city_or_area + visit_window, asks for the first missing
+#       required slot (dayparts).
+say "turn 1 — vague opener"
+turn "I'm visiting SoHo this weekend."
+#   expected: [concierge_intake] What times of day do you want ideas for?
 
-# -- 4. Inspect conversation state + per-message agent attribution ----------
-curl -sS $BASE/conversations/$CONV | jq '.history[] | {role, agent, content: (.content[0:120] + "...")}'
+# -- 3. User supplies dayparts ----------------------------------------------
+say "turn 2 — dayparts"
+turn "Evenings, mostly."
+#   expected: [concierge_intake] What kinds of things do you want to do?
 
-# -- 5. Token usage per agent ------------------------------------------------
+# -- 4. User supplies interests ---------------------------------------------
+say "turn 3 — interests"
+turn "Art galleries and good food."
+#   expected: [concierge_intake] What budget range should I target per person...?
+
+# -- 5. User supplies budget -------------------------------------------------
+say "turn 4 — budget"
+turn "Let's say \$25 to \$75 per person."
+#   expected: [concierge_intake] What is the traveller's age?
+
+# -- 6. User supplies age ----------------------------------------------------
+say "turn 5 — age"
+turn "I'm 32."
+#   expected: [concierge_intake] Who are you travelling with? (solo, couple, family...)
+
+# -- 7. User supplies party type — triggers handoff -------------------------
+#       All required slots are populated now. missing_slots == []. Handoff
+#       flips ready=True. Next user turn dispatches the specialist.
+say "turn 6 — party type (completes intake)"
+turn "My partner."
+#   expected: [concierge_intake] I have enough to hand this off. Specialist brief: ...
+
+# -- 8. Ask for the plan ----------------------------------------------------
+#       specialist_plan runs; Send fans out five scouts (eventbrite.com,
+#       tripadvisor.com, timeout.com via DDG + Anthropic web_search +
+#       Gemini grounded search); qualifier normalizes hits into Activities;
+#       SPARQL applies hard gates (date-range, age, budget, alcohol);
+#       specialist ranks and returns the proposal.
+say "turn 7 — specialist plan"
+turn "Give me the plan."
+#   expected: [proposal_specialist] "Here are three evening options in SoHo..."
+
+# -- 9. Mid-conversation refinement -----------------------------------------
+#       User changes the constraint after they've seen results. Intake
+#       merges the new preference in (or records it as a new requirement
+#       entity), then the specialist re-dispatches against the updated gate.
+say "turn 8 — refinement: cheaper"
+turn "Those look great but can you keep everything under \$50 per person?"
+#   expected: [proposal_specialist] updated list with cheaper alternatives.
+
+say "turn 9 — refinement: swap a category"
+turn "Actually drop the galleries, I want live music instead."
+#   expected: [proposal_specialist] updated list reflecting music, not art.
+
+# -- 10. Inspect conversation state + per-message agent attribution --------
+say "history"
+curl -sS $BASE/conversations/$CONV | jq '.history[] | {role, agent, content: (.content[0:100])}'
+
+# -- 11. Token usage per agent ----------------------------------------------
+say "usage"
 curl -sS $BASE/conversations/$CONV/usage | jq
 
-# -- 6. USD cost per agent (applies ModelPricingRegistry to captured tokens)
+# -- 12. USD cost per agent (ModelPricingRegistry × captured tokens) --------
+say "cost"
 curl -sS $BASE/conversations/$CONV/cost | jq
 
-# -- 7. Hot-swap the specialist to Gemini for the next turn ------------------
+# -- 13. Hot-swap the specialist to Gemini without restart ------------------
+say "swap specialist → gemini"
 curl -sS -X PUT $BASE/settings \
   -H 'content-type: application/json' \
   -d '{
@@ -222,34 +282,39 @@ curl -sS -X PUT $BASE/settings \
           "proposal_specialist": {"provider":"gemini","model":"gemini-2.5-flash-lite"}
         },
         "google_api_key": "'"$GOOGLE_API_KEY"'"
-      }' | jq
+      }' | jq '.agent_overrides'
 
-# -- 8. Refinement turn runs against the swapped provider -------------------
-curl -sS -X POST $BASE/conversations/$CONV/messages \
-  -H 'content-type: application/json' \
-  -d '{"content":"Swap out anything family-unfriendly."}' \
-  | jq '.agent, .content'
+# -- 14. Next turn runs against the swapped provider ------------------------
+say "turn 10 — refinement on the swapped specialist"
+turn "What's open late for dessert after the show?"
+#   expected: [proposal_specialist] now answered by gemini-2.5-flash-lite.
 
-# -- 9. Export the whole conversation as JSON-LD (round-trippable) ----------
-curl -sS $BASE/conversations/$CONV/export.jsonld \
-  -o "nocturne-$CONV.jsonld"
-jq '{type: "@type", messages: (.history|length), activities: (.activities|length), sources: (.source_documents|length)}' "nocturne-$CONV.jsonld"
+# -- 15. Export the whole conversation as JSON-LD (round-trippable) --------
+say "export"
+curl -sS $BASE/conversations/$CONV/export.jsonld -o "nocturne-$CONV.jsonld"
+jq '{type:"@type", messages:(.history|length), activities:(.activities|length), sources:(.source_documents|length), usage_agents:(.usage|length)}' "nocturne-$CONV.jsonld"
 
-# -- 10. Tail the PROV-O audit log for the last request ---------------------
-#        Every graph-node execution emits one ND-JSON line.
-ls -la logs/$CONV/ | tail -3
-tail -n 1 logs/$CONV/*.ndjson | jq '{activityType: ."prov:activityType", agent: ."prov:wasAssociatedWith"."nocturne:role", durationMs: ."nocturne:durationMs"}'
+# -- 16. Tail the PROV-O audit log for the most recent request --------------
+#        Every graph-node execution emits one ND-JSON line. prov:wasInformedBy
+#        chains intake → specialist_plan → scout.search → scout.qualify →
+#        specialist.finalize → conversation.turn.
+say "PROV-O tail"
+LATEST_LOG=$(ls -t logs/$CONV/*.ndjson | head -1)
+jq -r '[
+  ."prov:activityType",
+  ."prov:wasAssociatedWith"."nocturne:role",
+  ."nocturne:durationMs"
+] | @tsv' "$LATEST_LOG"
 ```
 
-Expected shape of the first two responses:
+**What to look for in the output:**
 
-```
-"concierge_intake"
-"I have enough to hand this off. Specialist brief: Plan things to do in SoHo during this weekend..."
-
-"proposal_specialist"
-"Here are three evening options in SoHo that match your art + food brief on a $25–$75 budget... 1) ..."
-```
+- Turns 1–5 come back with `[concierge_intake]` and a follow-up question targeting the next missing slot. Turn 6 comes back with `[concierge_intake] I have enough to hand this off...`.
+- Turn 7 is the first `[proposal_specialist]` — the DAG ran end-to-end.
+- Turns 8–9 are refinements — still `[proposal_specialist]`, but the content changes based on the new constraint. That's the re-dispatch proving the merged preferences + fresh `ingest_batch_id` path.
+- `usage` shows non-zero `input_tokens`/`output_tokens` per agent.
+- `cost.agents[].total_cost_usd` is a small fraction of a dollar.
+- After the swap in step 13, step 14's PROV-O log line shows `nocturne:durationMs` reflecting Gemini latency, not Anthropic's.
 
 ## Known gaps (intentional for this demo)
 
