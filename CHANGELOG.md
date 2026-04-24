@@ -50,5 +50,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Deferred
 
-- See the "Known gaps" section in [README.md](./README.md) and the per-section
-  "Deferred" column in [SPEC.md](./SPEC.md).
+- See the "Known gaps" section in [README.md](./README.md) for the
+  intentionally-deferred items.
