@@ -1,0 +1,82 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama_models:/root/.ollama
+    ports:
+      - "11434:11434"
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # One-shot: pull mistral:latest into the ollama volume, then exit.
+  # nocturne won't start until this completes successfully, so the very first
+  # `docker compose up` is self-contained — no manual `ollama pull` step.
+  ollama-init:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      DEFAULT_PROVIDER: ${DEFAULT_PROVIDER:-anthropic}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        if [ "$$DEFAULT_PROVIDER" != "ollama" ]; then
+          echo "DEFAULT_PROVIDER=$$DEFAULT_PROVIDER — skipping ollama model pull."
+          exit 0
+        fi
+        # Two-model split: cheap intake + heavier specialist qualifier.
+        MODELS="$${OLLAMA_PULL_MODELS:-llama3.2:3b mistral:latest}"
+        for m in $$MODELS; do
+          if ollama list | awk '{print $$1}' | grep -qx "$$m"; then
+            echo "$$m already present, skipping pull"
+            continue
+          fi
+          echo "Pulling $$m (CPU-only Docker: intake turns take 20-60s, specialist turns 60-180s)"
+          ollama pull "$$m"
+        done
+    restart: "no"
+
+  nocturne:
+    build: .
+    image: nocturne:latest
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_NAME: Nocturne_Docker
+      DEFAULT_PROVIDER: anthropic
+      MODEL_NAME: claude-haiku-4-5
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OLLAMA_BASE_URL: http://ollama:11434
+      CONFIG_PATH: /app/config/agents_config.yaml
+      TTL_PATH: /app/config/city-events.ttl
+      OXIGRAPH_PATH: /app/oxigraph-data
+    volumes:
+      - ./config:/app/config:ro
+      - ./logs:/app/logs
+      - ./oxigraph-data:/app/oxigraph-data
+    depends_on:
+      ollama:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/openapi.json >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  ollama_models:
