@@ -125,19 +125,17 @@ curl -X PUT http://localhost:8000/settings \
 <pre><code>$ curl -s -X POST http://localhost:8000/conversations | jq -r .id
 3e2f6954-3906-4d7f-8b28-e78b5dc7b7af
 
-# turn 1: city
+# turn 1: area
 $ curl -s http://localhost:8000/conversations/$ID/messages \
     -H 'Content-Type: application/json' \
     -d '{"content":"I am visiting SoHo this weekend."}' | jq -r .content
-I've normalized area: SoHo. What times of day do you want ideas for?
+Got it. What times of day do you want ideas for?
 
-# turns 2-6 fill: dayparts, interests, budget, age, party_type
-# turn 6 ("My partner.") flips handoff.ready, specialist runs same turn
-...
-I've put together 5 options:
-1. Mercer Kitchen, ...
-2. The Mercer, ...
-...
+# turns 2-6 fill the remaining slots: dayparts, interests, budget, age, party_type.
+# turn 6 ("My partner.") flips handoff.ready, specialist runs same turn,
+# the user-facing reply comes from proposal_specialist with the proposal set
+# (or a graceful "nothing qualified cleanly" message if live retrieval finds
+# nothing that passes the hard gates).
 
 # refinement, re-dispatches specialist with a fresh ingest_batch_id
 $ curl -s http://localhost:8000/conversations/$ID/messages \

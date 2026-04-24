@@ -208,29 +208,25 @@ turn() {
 # -- 2. Vague opener, user says almost nothing -----------------------------
 #       Intake fills city_or_area + visit_window, asks for the first missing
 #       required slot (dayparts).
-say "turn 1, vague opener"
+say "turn 1"
 turn "I'm visiting SoHo this weekend."
-#   expected: [concierge_intake] What times of day do you want ideas for?
+#   → [concierge_intake] Got it. What times of day do you want ideas for?
 
-# -- 3. User supplies dayparts ----------------------------------------------
-say "turn 2, dayparts"
+say "turn 2"
 turn "Evenings, mostly."
-#   expected: [concierge_intake] What kinds of things do you want to do?
+#   → [concierge_intake] Got it. What kinds of things do you want to do?
 
-# -- 4. User supplies interests ---------------------------------------------
-say "turn 3, interests"
+say "turn 3"
 turn "Art galleries and good food."
-#   expected: [concierge_intake] What budget range should I target per person...?
+#   → [concierge_intake] Got it. What budget range should I target per person?
 
-# -- 5. User supplies budget -------------------------------------------------
-say "turn 4, budget"
+say "turn 4"
 turn "Let's say \$25 to \$75 per person."
-#   expected: [concierge_intake] What is the traveller's age?
+#   → [concierge_intake] Got it. What is the traveller's age?
 
-# -- 6. User supplies age ----------------------------------------------------
-say "turn 5, age"
+say "turn 5"
 turn "I'm 32."
-#   expected: [concierge_intake] Who are you travelling with? (solo, couple, family...)
+#   → [concierge_intake] Got it. Who are you travelling with?
 
 # -- 7. User supplies party type, completes intake AND runs specialist -----
 #       All required slots are populated now. missing_slots == []. Handoff
@@ -241,22 +237,24 @@ turn "I'm 32."
 #       Activities; SPARQL applies hard gates (date-range, age, budget,
 #       alcohol); specialist ranks and returns the proposal. One round-trip,
 #       no "confirm handoff first" intermediate reply.
-say "turn 6, completes intake → specialist runs in same turn"
+say "turn 6, completes intake, specialist runs same turn"
 turn "My partner."
-#   expected: [proposal_specialist] "Here are three evening options in SoHo..."
+#   → [proposal_specialist] Full proposal set (typically 3-5 ranked options with
+#     source citations), or a graceful "nothing qualified cleanly" message when
+#     live retrieval returns no proposals that pass the SPARQL hard gates.
 
 # -- 8. Mid-conversation refinement -----------------------------------------
 #       User changes a constraint after seeing results. Intake re-runs (it
-#       ALWAYS runs first in the graph), merges the new preference in (or
+#       always runs first in the graph), merges the new preference in (or
 #       records it as an EXCLUDES requirement), then the specialist
 #       re-dispatches against the updated gate with a fresh ingest_batch_id.
 say "turn 7, refinement: cheaper"
 turn "Those look great but can you keep everything under \$50 per person?"
-#   expected: [proposal_specialist] updated list with cheaper alternatives.
+#   → [proposal_specialist] updated proposal set filtered against the tighter budget.
 
 say "turn 8, refinement: swap a category"
 turn "Actually drop the galleries, I want live music instead."
-#   expected: [proposal_specialist] updated list reflecting music, not art.
+#   → [proposal_specialist] updated proposal set reflecting music, not art.
 
 # -- 10. Inspect conversation state + per-message agent attribution --------
 say "history"
