@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 import logging
 from uuid import uuid4
 
@@ -53,17 +54,46 @@ class RequirementExtractor:
         if self.adapter is None:
             return self._fallback_extraction(user_message=user_message)
 
+        today_iso = datetime.date.today().isoformat()
+        missing_slots_now = self._compute_missing_slots(current_preferences)
+        ask_age = "age" in missing_slots_now
+        ask_party = "party_type" in missing_slots_now
+        followup_hint_parts: list[str] = []
+        if ask_age:
+            followup_hint_parts.append("age (integer years — required before handoff so 21+ venues can be gated)")
+        if ask_party:
+            followup_hint_parts.append("party_type (solo / couple / family with kids / group of friends / etc.)")
+        followup_hint = (
+            f"\nSTILL MISSING — surface these explicitly when asking the user: {', '.join(followup_hint_parts)}."
+            if followup_hint_parts
+            else ""
+        )
+
         prompt = f"""Extract visit preferences from one user message. Fill every field the user states.
 
-Example. User: "Visiting SoHo this weekend, art and food in the evening, budget $25-75"
+Today's date (use for relative date parsing): {today_iso}
+
+Example. User: "Visiting SoHo this weekend, art and food in the evening, budget $25-75, I'm 28, travelling with my partner"
 Output:
-{{"preferences":{{"city_or_area":"SoHo","visit_window":"this weekend","dayparts":["evening"],"interests":["art","food"],"budget":{{"min_amount":25,"max_amount":75,"currency":"USD"}}}},"requirements":[{{"requirement_type":"city_or_area","relation":"requires","label":"SoHo","normalized_value":"SoHo","source_text":"visiting SoHo","confidence":0.95}}]}}
+{{"preferences":{{"city_or_area":"SoHo","visit_window":"this weekend","parsed_visit_window":{{"start":"2026-04-25","end":"2026-04-26"}},"dayparts":["evening"],"interests":["art","food"],"budget":{{"min_amount":25,"max_amount":75,"currency":"USD"}},"age":28,"party_type":"couple"}},"requirements":[{{"requirement_type":"city_or_area","relation":"requires","label":"SoHo","normalized_value":"SoHo","source_text":"visiting SoHo","confidence":0.95}}]}}
 
 Rules:
 - budget: numeric object, never "$$" strings.
 - dayparts: morning/afternoon/evening/night.
 - interests: one-word tags like "art", "food", "music".
+- age: integer years (required). party_type: short phrase (solo, couple, family with kids, group of friends, etc.).
 - Don't null fields the user stated.
+
+CRITICAL — DATE NORMALIZATION:
+- Whenever `visit_window` is populated (either stated now or already merged), ALWAYS emit
+  `parsed_visit_window` as {{"start":"YYYY-MM-DD","end":"YYYY-MM-DD"}} using today's date
+  ({today_iso}) as the reference point.
+- "this weekend" → the upcoming Saturday through Sunday.
+- "next Tuesday" → the exact ISO date of next Tuesday.
+- "next week" → the following Monday through Sunday.
+- Single-day windows use start == end.
+- Date ranges like "April 26 to April 28" → {{"start":"2026-04-26","end":"2026-04-28"}}.
+- If visit_window is truly un-parseable, leave parsed_visit_window null; otherwise always populate it.{followup_hint}
 
 Current merged preferences: {current_preferences.model_dump_json()}
 Required slots: {", ".join(self.required_slots)}"""

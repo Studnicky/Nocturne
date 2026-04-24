@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 from pydantic import Field
 
 from app.domain.strict_model import StrictModel
@@ -11,7 +13,9 @@ class ActivityDraft(StrictModel):
     city: str
     area: str
     category: str
-    date: str  # REQUIRED per the hard date-gate. Drafts without a date are rejected at qualification time.
+    date: str  # Human-readable fallback (may be "this weekend" etc.). Kept alongside structured dates.
+    start_date: date | None = None  # REQUIRED per hard date-gate: drafts missing start_date OR end_date are rejected.
+    end_date: date | None = None  # REQUIRED per hard date-gate: single-day events use start_date == end_date.
     start_time: str | None = None
     end_time: str | None = None
     dayparts: list[str] = Field(default_factory=list)

@@ -3,12 +3,14 @@ from __future__ import annotations
 from pydantic import Field
 
 from app.domain.budget_range import BudgetRange
+from app.domain.date_range import DateRange
 from app.domain.strict_model import StrictModel
 
 
 class VisitPreferences(StrictModel):
     city_or_area: str | None = None
     visit_window: str | None = None
+    parsed_visit_window: DateRange | None = None
     dayparts: list[str] = Field(default_factory=list)
     interests: list[str] = Field(default_factory=list)
     budget: BudgetRange | None = None

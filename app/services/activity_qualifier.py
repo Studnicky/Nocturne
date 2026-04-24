@@ -40,8 +40,14 @@ class ActivityQualifier:
         )
         activities: list[Activity] = []
         for draft in qualification.activities:
+            if draft.start_date is None or draft.end_date is None:
+                logger.info(
+                    "qualifier dropping draft %r — missing start_date/end_date (hard gate)",
+                    draft.canonical_title,
+                )
+                continue
             if not draft.date or not str(draft.date).strip():
-                logger.info("qualifier dropping draft %r — missing date (hard gate)", draft.canonical_title)
+                logger.info("qualifier dropping draft %r — missing date fallback string", draft.canonical_title)
                 continue
             enforced_age_min = max(draft.age_min, LEGAL_DRINKING_AGE) if draft.alcohol_served else draft.age_min
             activities.append(
@@ -53,6 +59,8 @@ class ActivityQualifier:
                     area=draft.area,
                     category=draft.category,
                     date=draft.date,
+                    start_date=draft.start_date,
+                    end_date=draft.end_date,
                     start_time=draft.start_time,
                     end_time=draft.end_time,
                     dayparts=draft.dayparts,
@@ -97,11 +105,19 @@ Every activity must map cleanly onto the event schema fields.
 Do not invent unsupported facts.
 If the document is not actually an activity recommendation, return an empty list.
 
-HARD DATE REQUIREMENT: Every activity MUST have a `date` field populated from the
-source (ISO date, date range like "2026-04-26/2026-04-28", or the exact window
-phrase like "this weekend" when that is what the source states). Activities
-without a clear date in the source MUST be dropped — do not emit them. A pretty
-title with no date is worse than nothing because it cannot be time-gated.
+HARD DATE REQUIREMENT (structured): Every activity MUST have BOTH
+`start_date` and `end_date` populated as ISO YYYY-MM-DD dates. These are the
+fields the SPARQL date-range gate uses — drafts missing either are rejected.
+  - Single-day event: start_date == end_date.
+  - Multi-day event: start_date is the first day, end_date is the last day.
+  - Recurring event: emit the NEAREST UPCOMING occurrence only.
+  - If the source gives only a relative phrase (e.g. "this weekend") resolve
+    it to concrete ISO dates using the user's `parsed_visit_window` when
+    present, otherwise drop the draft.
+Also populate the `date` field as a human-readable fallback string (e.g.
+"2026-04-26", "2026-04-26/2026-04-28", "Saturday, April 26"). Activities
+without a clear date in the source MUST be dropped — do not emit them. A
+pretty title with no date is worse than nothing because it cannot be time-gated.
 
 Worker category: {worker_category}
 User preferences:

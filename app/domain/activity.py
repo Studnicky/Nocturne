@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 from pydantic import Field
 
 from app.domain.strict_model import StrictModel
@@ -12,7 +14,9 @@ class Activity(StrictModel):
     city: str
     area: str
     category: str
-    date: str  # REQUIRED — activity must have a date/date-range (e.g. "2026-04-26", "2026-04-26/2026-04-28", "this weekend"). SPARQL gate drops date-less entries.
+    date: str  # Human-readable fallback (e.g. "this weekend", "2026-04-26/2026-04-28"). Kept for response rendering.
+    start_date: date | None = None  # Structured ISO start — SPARQL date-range gate uses this.
+    end_date: date | None = None  # Structured ISO end — single-day events use start_date == end_date.
     start_time: str | None = None
     end_time: str | None = None
     dayparts: list[str] = Field(default_factory=list)
