@@ -1,0 +1,112 @@
+preference_schema:
+  required_slots:
+    - city_or_area
+    - visit_window
+    - dayparts
+    - interests
+    - budget
+  question_map:
+    city_or_area: "Which city or area should I focus on?"
+    visit_window: "What part of your trip should I plan for?"
+    dayparts: "What times of day do you want ideas for?"
+    interests: "What kinds of things do you want to do?"
+    budget: "What budget range should I target per person? Please give me a numeric range and currency."
+
+runtime:
+  agent_max_attempts: 2
+  tool_max_attempts: 2
+  tool_timeout_seconds: 10
+
+# Defaults: Ollama (no API key required; runs locally via `docker compose up` or a
+# local ollama daemon). Override at runtime via PUT /settings to switch a specific
+# agent to openai / anthropic without editing this file:
+#   PUT /settings { "agents": { "concierge_intake": { "provider": "openai", "model": "gpt-4o-mini" } }, "openai_api_key": "sk-..." }
+#   PUT /settings { "agents": { "proposal_specialist": { "provider": "anthropic", "model": "claude-sonnet-4-6" } }, "anthropic_api_key": "sk-ant-..." }
+# Supported provider values: "ollama" | "openai" | "anthropic".
+# Provider/model selection is benchmarked — see scripts/benchmark_providers.py.
+#
+# Default: claude-haiku-4-5 for both agents.
+#   Intake: 2.7s, 5/5 slots, 6 requirements emitted. Cheapest Claude 4-family.
+#   Qualifier: 2.6s, correct schema, rich interest tags, alcohol detection works.
+#
+# Benchmarked alternatives (cheapest → most expensive):
+#   gemini-2.5-flash-lite: 3.9s intake, 2.7s qualifier. Comparable quality, use when
+#     you want Google billing instead of Anthropic. Free tier is 20 req/day/model.
+#   claude-sonnet-4-6: 4.2s/7.0s — no quality win for these structured tasks.
+#   claude-opus-4-7: 4.7s/5.1s — same; reserve for reasoning-heavy work.
+#
+# To run zero-key locally with ollama:
+#   PUT /settings { "agents": { "concierge_intake": {"provider":"ollama","model":"llama3.2:3b"},
+#                               "proposal_specialist": {"provider":"ollama","model":"mistral:latest"} } }
+agents:
+  concierge_intake:
+    name: "Nocturne Concierge Intake"
+    provider: "anthropic"
+    model: "claude-haiku-4-5"
+    system_prompt: |
+      You normalize user requests into structured requirement entities for city-visit planning.
+      Never recommend activities during intake.
+      Always preserve unresolved asks as explicit requirement entities instead of dropping them.
+    constraints:
+      - Never recommend activities before handoff.
+      - Preserve ambiguous or unresolved asks as requirement entities.
+      - Produce enough structure for specialist retrieval and graph filtering.
+
+  proposal_specialist:
+    name: "Nocturne Proposal Specialist"
+    provider: "anthropic"
+    model: "claude-haiku-4-5"
+    system_prompt: |
+      You supervise source retrieval, schema qualification, hard filtering, and proposal assembly.
+      Only return proposals backed by qualified graph entities and preserved source evidence.
+    constraints:
+      - Only recommend activities that have source provenance.
+      - Apply hard graph filters before ranking.
+      - Reject source material that cannot be qualified against the event schema.
+
+# Scouts fan out in parallel (LangGraph `Send`) from the specialist_plan node.
+# Each scout is an explicit DAG: build_query -> search -> fetch -> qualify -> aggregate.
+# The `search_backend` field picks the search implementation for this scout:
+#   - ddg        : DuckDuckGo scrape via `ddgs` package (keyless; default).
+#   - anthropic  : Claude's server-side `web_search` tool (requires ANTHROPIC_API_KEY).
+#   - gemini     : Gemini Google Search grounding (requires GOOGLE_API_KEY).
+workers:
+  event_scout:
+    category: "event"
+    query_prefix: "events"
+    search_backend: "ddg"
+    source_sites:
+      - "eventbrite.com"
+    max_results: 3
+
+  venue_scout:
+    category: "venue"
+    query_prefix: "things to do"
+    search_backend: "ddg"
+    source_sites:
+      - "tripadvisor.com"
+    max_results: 3
+
+  editorial_scout:
+    category: "editorial"
+    query_prefix: "best things to do"
+    search_backend: "ddg"
+    source_sites:
+      - "timeout.com"
+    max_results: 3
+
+  # Native-provider search — model does its own web lookup and returns cited URLs.
+  # Wider than site-pinned DDG; good for catching events outside the pinned hosts.
+  anthropic_web_scout:
+    category: "open_web"
+    query_prefix: "real events"
+    search_backend: "anthropic"
+    source_sites: []
+    max_results: 3
+
+  gemini_web_scout:
+    category: "open_web"
+    query_prefix: "real events"
+    search_backend: "gemini"
+    source_sites: []
+    max_results: 3
