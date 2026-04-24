@@ -15,6 +15,8 @@ DEFAULT_QUESTION_MAP: dict[str, str] = {
     "dayparts": "What times of day do you want ideas for?",
     "interests": "What kinds of things do you want to do?",
     "budget": "What budget range should I target per person? Please give me a numeric range and currency.",
+    "age": "What is the traveller's age? (needed to filter age-restricted venues)",
+    "party_type": "Who are you travelling with? (solo, couple, family with kids, group of friends, etc.)",
 }
 
 
@@ -42,7 +44,7 @@ class IntakeService:
             ready=not missing_slots,
             triggered_by=AgentRole.CONCIERGE_INTAKE if not missing_slots else None,
             missing_slots=missing_slots,
-            normalized_preferences=updated_state.preferences.model_dump(mode="json"),
+            normalized_preferences=updated_state.preferences.model_copy(deep=True),
             specialist_brief=self._build_specialist_brief(updated_state.preferences, updated_state.requirements) if not missing_slots else None,
         )
         updated_state.validation_error = None
