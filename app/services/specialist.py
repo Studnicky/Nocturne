@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from datetime import UTC, datetime
 from uuid import uuid4
+
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.database.manager import db
 from app.domain.activity import Activity
@@ -18,10 +21,18 @@ from app.domain.trip_state import TripState
 from app.domain.visit_preferences import VisitPreferences
 from app.services.activity_qualifier import ActivityQualifier
 from app.services.rag import RAGService
+from app.services.response_prompts import (
+    CONVERSATIONAL_RESPONSE_SYSTEM_PROMPT,
+    conversational_response_prompt,
+)
 from app.tools.geo_tool import GeoLookupResult, GeoLookupTool
 from app.tools.page_fetcher import PageFetcher
+from app.tools.query_builder import ScoutQueryBuilder
 from app.tools.search_backends import SearchBackend, backend_for
 from app.tools.web_tool import WebSearchResult
+
+
+logger = logging.getLogger(__name__)
 
 
 class SpecialistService:
@@ -95,7 +106,7 @@ class SpecialistService:
                     query_prefix=str(worker_config.get("query_prefix", "things to do")),
                     source_sites=list(worker_config.get("source_sites", [])),
                     max_results=int(worker_config.get("max_results", 3)),
-                    selection_reason=_selection_reason(category, state.preferences),
+                    selection_reason=SpecialistService._selection_reason(category, state.preferences),
                 )
             )
 
@@ -121,22 +132,12 @@ class SpecialistService:
         preferences: VisitPreferences,
         geo_result: GeoLookupResult,
     ) -> str:
-        interests = " ".join(preferences.interests) if preferences.interests else "things to do"
-        dayparts = " ".join(preferences.dayparts)
-        visit_window = preferences.visit_window or ""
-        target_area = preferences.city_or_area or geo_result.normalized_area
-        requirement_terms = " ".join(
-            requirement.normalized_value
-            for requirement in state.requirements
-            if requirement.relation in {RequirementRelation.REQUIRES, RequirementRelation.PREFERS}
+        return ScoutQueryBuilder.build(
+            worker_config=worker_config,
+            preferences=preferences,
+            geo_result=geo_result,
+            requirements=state.requirements,
         )
-        excluded_terms = " ".join(
-            f'-"{requirement.normalized_value}"'
-            for requirement in state.requirements
-            if requirement.relation == RequirementRelation.EXCLUDES
-        )
-        query_prefix = str(worker_config.get("query_prefix", "things to do"))
-        return f"{query_prefix} {interests} {dayparts} in {target_area} {visit_window} {requirement_terms} {excluded_terms}".strip()
 
     def search_for_worker(
         self,
@@ -164,21 +165,56 @@ class SpecialistService:
         conversation_id: str,
         extractor_name: str,
     ) -> SourceDocument:
+        """Thin backwards-compatible wrapper over :meth:`persist_source_document_with_dedup_flag`.
+
+        Returns only the document; callers that need to know whether the return
+        value came from the dedup short-circuit should invoke the
+        ``_with_dedup_flag`` variant directly.
+        """
+        document, _was_deduplicated = self.persist_source_document_with_dedup_flag(
+            result=result,
+            query=query,
+            ingest_batch_id=ingest_batch_id,
+            conversation_id=conversation_id,
+            extractor_name=extractor_name,
+        )
+        return document
+
+    def persist_source_document_with_dedup_flag(
+        self,
+        *,
+        result: WebSearchResult,
+        query: str,
+        ingest_batch_id: str,
+        conversation_id: str,
+        extractor_name: str,
+    ) -> tuple[SourceDocument, bool]:
+        """Persist (or reuse) a source document and report whether dedup fired.
+
+        Returns a ``(document, was_deduplicated)`` tuple. ``was_deduplicated`` is
+        True when the document was reused from a previous ingest batch in this
+        same conversation — callers (e.g. the scout fetch node) can annotate
+        their PROV-O activity log entry with ``nocturne:deduplicated: true``
+        and surface the dedup count in the final assistant response.
+        """
         fetched_body = self.page_fetcher.fetch(result.url)
         raw_text = f"{result.title}\n{result.snippet}"
         if fetched_body:
             raw_text = f"{result.title}\n{result.snippet}\n\n--- page body ---\n{fetched_body}"
-        content_hash = _hash_text(f"{result.url}|{raw_text}")
-        if db.source_document_exists_by_hash(conversation_id=conversation_id, content_hash=content_hash):
+        content_hash = self._hash_text(f"{result.url}|{raw_text}")
+        if db.sources.source_document_exists_by_hash(conversation_id=conversation_id, content_hash=content_hash):
             # Cross-batch dedup: this URL has already been ingested into this
             # conversation. Re-use the existing source_id so the qualifier can
             # still run against it without duplicating the page in the graph.
-            return db.source_document_by_hash(conversation_id=conversation_id, content_hash=content_hash)
+            existing = db.sources.source_document_by_hash(
+                conversation_id=conversation_id, content_hash=content_hash
+            )
+            return existing, True
         document = SourceDocument(
             id=str(uuid4()),
             source_site=result.source_site,
             source_url=result.url,
-            fetched_at=_utc_now_iso(),
+            fetched_at=self._utc_now_iso(),
             query_used=query,
             raw_text=raw_text,
             http_status=200,
@@ -187,8 +223,8 @@ class SpecialistService:
             ingest_batch_id=ingest_batch_id,
             conversation_id=conversation_id,
         )
-        db.save_source_document(document)
-        return document
+        db.sources.save_source_document(document)
+        return document, False
 
     def qualify_source(
         self,
@@ -207,7 +243,7 @@ class SpecialistService:
             ingest_batch_id=ingest_batch_id,
         )
         for activity in activities:
-            db.save_activity(activity)
+            db.activities.save_activity(activity)
         return activities
 
     # ----- proposal_specialist (fan-in) node helper -----
@@ -221,7 +257,7 @@ class SpecialistService:
             preferences=updated_state.preferences,
             ingest_batch_id=updated_state.ingest_batch_id or "",
         )
-        ranked_activities = _rank_activities(updated_state.preferences, activities)
+        ranked_activities = self._rank_activities(updated_state.preferences, activities)
 
         if not ranked_activities:
             updated_state.proposal_summary = ProposalSet(
@@ -229,7 +265,7 @@ class SpecialistService:
                 summary="I could not qualify any retrieved results against the event schema and hard requirements.",
                 activities=[],
             )
-            reason_summary = _summarize_scout_errors(worker_jobs)
+            reason_summary = self._summarize_scout_errors(worker_jobs)
             if reason_summary is not None:
                 return updated_state, reason_summary
             return (
@@ -240,11 +276,24 @@ class SpecialistService:
 
         proposal_set = ProposalSet(
             title=f"Things to do in {updated_state.preferences.city_or_area}",
-            summary=_build_summary(updated_state.preferences, ranked_activities),
+            summary=self._build_summary(updated_state.preferences, ranked_activities),
             activities=ranked_activities[:5],
         )
         updated_state.proposal_summary = proposal_set
-        return updated_state, _build_response_text(proposal_set)
+        response_text = self._render_conversational_response(
+            proposal_set=proposal_set,
+            preferences=updated_state.preferences,
+        )
+        dedup_count = self._count_deduplicated_sources(
+            proposal_activities=proposal_set.activities,
+            current_batch_id=updated_state.ingest_batch_id,
+        )
+        if dedup_count > 0:
+            response_text = (
+                f"{response_text}\n\n"
+                f"({dedup_count} source(s) reused from previous retrievals.)"
+            )
+        return updated_state, response_text
 
     # ----- direct in-process entry point for tests -----
 
@@ -280,6 +329,182 @@ class SpecialistService:
 
     # ----- private helpers -----
 
+    def _render_conversational_response(
+        self,
+        *,
+        proposal_set: ProposalSet,
+        preferences: VisitPreferences,
+    ) -> str:
+        """Render the final user-facing reply.
+
+        Happy path: feed the conversational prompt into the qualifier adapter
+        (reusing the configured specialist chat model) and return its text.
+        Any exception — including LLMInvocationError — falls back to the
+        deterministic plain-bullet renderer so the caller always gets a string.
+
+        TODO(next-agent): run ``ranking_guidance_prompt`` before rendering to
+        re-score the ProposalSet.activities against VisitPreferences when
+        multiple qualifier drafts arrive; ordering currently reflects only
+        :meth:`SpecialistService._rank_activities`.
+        """
+        adapter = getattr(self.activity_qualifier, "adapter", None)
+        if adapter is None:
+            return self._build_response_text(proposal_set)
+        prompt = conversational_response_prompt(proposal_set, preferences)
+        try:
+            message = adapter.invoke(
+                [
+                    SystemMessage(content=CONVERSATIONAL_RESPONSE_SYSTEM_PROMPT),
+                    HumanMessage(content=prompt),
+                ]
+            )
+            content = getattr(message, "content", None)
+            if isinstance(content, str) and content.strip():
+                return content.strip()
+            if isinstance(content, list):
+                # Some providers return a list of content blocks; concatenate the text parts.
+                text_parts = [
+                    part.get("text", "") if isinstance(part, dict) else str(part)
+                    for part in content
+                ]
+                joined = "".join(text_parts).strip()
+                if joined:
+                    return joined
+        except Exception as error:
+            logger.warning(
+                "conversational response LLM call failed: %s: %s — falling back to deterministic renderer",
+                type(error).__name__,
+                str(error)[:200],
+            )
+        return self._build_response_text(proposal_set)
+
+    @staticmethod
+    def _rank_activities(preferences: VisitPreferences, activities: list[Activity]) -> list[Activity]:
+        return sorted(
+            activities,
+            key=lambda activity: SpecialistService._score_activity(preferences, activity),
+            reverse=True,
+        )
+
+    @staticmethod
+    def _score_activity(preferences: VisitPreferences, activity: Activity) -> float:
+        score = 0.0
+        score += 2.0 * len(set(tag.lower() for tag in preferences.interests) & set(tag.lower() for tag in activity.interest_tags))
+        score += 1.0 * len(set(daypart.lower() for daypart in preferences.dayparts) & set(daypart.lower() for daypart in activity.dayparts))
+        if (
+            preferences.budget
+            and preferences.budget.max_amount is not None
+            and activity.estimated_cost_max is not None
+            and activity.estimated_cost_max <= preferences.budget.max_amount
+        ):
+            score += 1.0
+        if preferences.family_friendly and activity.family_friendly:
+            score += 1.0
+        if preferences.age is not None and preferences.age >= activity.age_min:
+            score += 0.5
+        return score
+
+    @staticmethod
+    def _build_summary(preferences: VisitPreferences, activities: list[Activity]) -> str:
+        top_titles = ", ".join(activity.canonical_title for activity in activities[:3])
+        return (
+            f"Qualified proposals for {preferences.city_or_area} during {preferences.visit_window}, "
+            f"focused on {', '.join(preferences.interests)}. Top matches: {top_titles}."
+        )
+
+    @staticmethod
+    def _count_deduplicated_sources(
+        *,
+        proposal_activities: list[Activity],
+        current_batch_id: str | None,
+    ) -> int:
+        """Count source documents that were reused from a prior ingest batch.
+
+        The scout fetch node's dedup short-circuit (see
+        :meth:`SpecialistService.persist_source_document_with_dedup_flag`) returns
+        an existing SourceDocument whose ``ingest_batch_id`` predates the current
+        turn. We surface that count in the assistant reply as "N sources reused
+        from previous retrievals" so the user sees the cross-turn cache at work.
+        """
+        if not proposal_activities or not current_batch_id:
+            return 0
+        conversation_ids = {activity.conversation_id for activity in proposal_activities if activity.conversation_id}
+        reused: set[str] = set()
+        for conversation_id in conversation_ids:
+            documents = db.sources.source_documents_for_conversation(conversation_id)
+            document_by_id = {document.id: document for document in documents}
+            for activity in proposal_activities:
+                for source_document_id in activity.source_document_ids:
+                    document = document_by_id.get(source_document_id)
+                    if document is None:
+                        continue
+                    if document.ingest_batch_id and document.ingest_batch_id != current_batch_id:
+                        reused.add(source_document_id)
+        return len(reused)
+
+    @staticmethod
+    def _build_response_text(proposal_set: ProposalSet) -> str:
+        lines = [proposal_set.summary]
+        for activity in proposal_set.activities[:3]:
+            if activity.estimated_cost_min is not None or activity.estimated_cost_max is not None:
+                cost_range = f"{activity.estimated_cost_min}-{activity.estimated_cost_max} {activity.cost_currency}"
+            else:
+                cost_range = "unknown cost"
+            lines.append(
+                f"- {activity.canonical_title} [{activity.category}] in {activity.area} "
+                f"(cost {cost_range}, age {activity.age_min}+)"
+            )
+        return "\n".join(lines)
+
+    @staticmethod
+    def _summarize_scout_errors(worker_jobs: list[RetrievalJob]) -> str | None:
+        """If every scout failed with the same structured reason, surface it to the
+        user instead of the generic 'nothing qualified' fallback. Otherwise return
+        None so the caller uses its default message."""
+        failures = [job for job in worker_jobs if job.status != RetrievalStatus.SUCCESS and job.error]
+        if not failures or len(failures) != len(worker_jobs):
+            return None
+        reasons = {job.error.split(":", 1)[0].strip() for job in failures if job.error}
+        if len(reasons) != 1:
+            return None
+        reason = next(iter(reasons))
+        if reason == "quota_exhausted":
+            return (
+                "All scouts hit the LLM provider's quota before any results could be qualified. "
+                "Wait a minute and try again, or switch providers via PUT /settings."
+            )
+        if reason == "credit_exhausted":
+            return (
+                "The LLM provider reports no remaining credit, so none of the scouts could qualify their hits. "
+                "Top up the account or switch providers via PUT /settings."
+            )
+        if reason == "auth_failed":
+            return (
+                "The LLM provider rejected the API key, so no scouts could qualify. "
+                "Set a valid key via PUT /settings or the environment."
+            )
+        if reason == "model_not_found":
+            return (
+                "The configured model isn't available on this provider. Update agents_config.yaml "
+                "or override at runtime via PUT /settings."
+            )
+        if reason == "No results returned":
+            return None  # empty-search case is already handled by the generic fallback
+        return None
+
+    @staticmethod
+    def _selection_reason(category: str, preferences: VisitPreferences) -> str:
+        interests = ", ".join(preferences.interests) if preferences.interests else "default city-visit coverage"
+        return f"category={category} matches requested interests: {interests}"
+
+    @staticmethod
+    def _hash_text(value: str) -> str:
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _utc_now_iso() -> str:
+        return datetime.now(UTC).isoformat()
+
     def _geo_lookup_and_persist(
         self,
         *,
@@ -292,16 +517,16 @@ class SpecialistService:
 
         result = self.geo_lookup_tool.run(preferences)
         raw_text = f"display_name={result.display_name}; lat={result.lat}; lon={result.lon}; fallback={result.fallback_used}"
-        db.save_source_document(
+        db.sources.save_source_document(
             SourceDocument(
                 id=str(uuid4()),
                 source_site="nominatim.openstreetmap.org",
                 source_url="https://nominatim.openstreetmap.org/search",
-                fetched_at=_utc_now_iso(),
+                fetched_at=self._utc_now_iso(),
                 query_used=result.raw_query,
                 raw_text=raw_text,
                 http_status=None,
-                content_hash=_hash_text(raw_text),
+                content_hash=self._hash_text(raw_text),
                 extractor_name="maps_or_geo_scout",
                 ingest_batch_id=ingest_batch_id,
                 conversation_id=conversation_id,
@@ -310,97 +535,3 @@ class SpecialistService:
         return result
 
 
-# ----- module-level pure functions (no self required) -----
-
-
-def _rank_activities(preferences: VisitPreferences, activities: list[Activity]) -> list[Activity]:
-    return sorted(activities, key=lambda activity: _score_activity(preferences, activity), reverse=True)
-
-
-def _score_activity(preferences: VisitPreferences, activity: Activity) -> float:
-    score = 0.0
-    score += 2.0 * len(set(tag.lower() for tag in preferences.interests) & set(tag.lower() for tag in activity.interest_tags))
-    score += 1.0 * len(set(daypart.lower() for daypart in preferences.dayparts) & set(daypart.lower() for daypart in activity.dayparts))
-    if (
-        preferences.budget
-        and preferences.budget.max_amount is not None
-        and activity.estimated_cost_max is not None
-        and activity.estimated_cost_max <= preferences.budget.max_amount
-    ):
-        score += 1.0
-    if preferences.family_friendly and activity.family_friendly:
-        score += 1.0
-    if preferences.age is not None and preferences.age >= activity.age_min:
-        score += 0.5
-    return score
-
-
-def _build_summary(preferences: VisitPreferences, activities: list[Activity]) -> str:
-    top_titles = ", ".join(activity.canonical_title for activity in activities[:3])
-    return (
-        f"Qualified proposals for {preferences.city_or_area} during {preferences.visit_window}, "
-        f"focused on {', '.join(preferences.interests)}. Top matches: {top_titles}."
-    )
-
-
-def _build_response_text(proposal_set: ProposalSet) -> str:
-    lines = [proposal_set.summary]
-    for activity in proposal_set.activities[:3]:
-        if activity.estimated_cost_min is not None or activity.estimated_cost_max is not None:
-            cost_range = f"{activity.estimated_cost_min}-{activity.estimated_cost_max} {activity.cost_currency}"
-        else:
-            cost_range = "unknown cost"
-        lines.append(
-            f"- {activity.canonical_title} [{activity.category}] in {activity.area} "
-            f"(cost {cost_range}, age {activity.age_min}+)"
-        )
-    return "\n".join(lines)
-
-
-def _summarize_scout_errors(worker_jobs: list[RetrievalJob]) -> str | None:
-    """If every scout failed with the same structured reason, surface it to the
-    user instead of the generic 'nothing qualified' fallback. Otherwise return
-    None so the caller uses its default message."""
-    failures = [job for job in worker_jobs if job.status != RetrievalStatus.SUCCESS and job.error]
-    if not failures or len(failures) != len(worker_jobs):
-        return None
-    reasons = {job.error.split(":", 1)[0].strip() for job in failures if job.error}
-    if len(reasons) != 1:
-        return None
-    reason = next(iter(reasons))
-    if reason == "quota_exhausted":
-        return (
-            "All scouts hit the LLM provider's quota before any results could be qualified. "
-            "Wait a minute and try again, or switch providers via PUT /settings."
-        )
-    if reason == "credit_exhausted":
-        return (
-            "The LLM provider reports no remaining credit, so none of the scouts could qualify their hits. "
-            "Top up the account or switch providers via PUT /settings."
-        )
-    if reason == "auth_failed":
-        return (
-            "The LLM provider rejected the API key, so no scouts could qualify. "
-            "Set a valid key via PUT /settings or the environment."
-        )
-    if reason == "model_not_found":
-        return (
-            "The configured model isn't available on this provider. Update agents_config.yaml "
-            "or override at runtime via PUT /settings."
-        )
-    if reason == "No results returned":
-        return None  # empty-search case is already handled by the generic fallback
-    return None
-
-
-def _selection_reason(category: str, preferences: VisitPreferences) -> str:
-    interests = ", ".join(preferences.interests) if preferences.interests else "default city-visit coverage"
-    return f"category={category} matches requested interests: {interests}"
-
-
-def _hash_text(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(UTC).isoformat()
