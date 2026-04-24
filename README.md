@@ -329,7 +329,7 @@ The `tests/test_progressive_intake_flow.py` scenario test mirrors this exact flo
 
 ## Design
 
-See [DESIGN.md](./DESIGN.md) for the PDF-topic write-up (streaming, quality scoring, scaling, cost) and [ARCHITECTURE_PLAN.md](./ARCHITECTURE_PLAN.md) for a current-architecture sketch. Per-section status lives in [SPEC.md](./SPEC.md). Release notes in [CHANGELOG.md](./CHANGELOG.md).
+See [DESIGN.md](./DESIGN.md) for the PDF-topic write-up (streaming, quality scoring, scaling, cost), or the rendered version at [studnicky.github.io/Nocturne](https://studnicky.github.io/Nocturne) with navigation and cross-references. Release notes in [CHANGELOG.md](./CHANGELOG.md).
 
 ## Repository layout
 
